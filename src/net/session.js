@@ -1,10 +1,12 @@
 import { openRoom, joinRoom } from './transport.js';
+import { cleanBall } from '../balls.js';
 
 // The game talks to a session, never to the network directly.
 //
 //   control(seat)  who drives a seat from this browser: 'local' | 'cpu' | 'remote'
 //   sendAim(aim)   the active player's live aim, so everyone else's camera sits behind their ball
 //   sendThrow(aim) the final throw; physics is deterministic, so every client replays it
+//   sendItem(id)   the active player used a crate item
 //   sendState(g)   the host's copy of the match, which clients adopt after each throw
 //
 // The host's browser is the authority for an online room and must stay open.
@@ -23,6 +25,7 @@ export class LocalSession {
   }
   sendAim() {}
   sendThrow() {}
+  sendItem() {}
   sendState() {}
   close() {}
 }
@@ -30,7 +33,7 @@ export class LocalSession {
 class Online {
   constructor() {
     this.online = true;
-    this.onAim = this.onThrow = this.onState = this.onSeat = null; // set by the game
+    this.onAim = this.onThrow = this.onItem = this.onState = this.onSeat = null; // set by the game
     this.onLobby = this.onStart = this.onEnd = null; // set by the menus
     this._aimAt = 0;
   }
@@ -46,6 +49,9 @@ class Online {
   }
   sendThrow(a) {
     this._out({ t: 'throw', a });
+  }
+  sendItem(id) {
+    this._out({ t: 'item', id });
   }
 }
 
@@ -82,15 +88,16 @@ export class HostSession extends Online {
         return;
       }
       peer.joined = true;
-      this.lobby.players.push({ name: clean(m.name), cpu: null, owner: peer.id });
+      this.lobby.players.push({ name: clean(m.name), cpu: null, owner: peer.id, ball: cleanBall(m.ball) });
       peer.l.send({ t: 'welcome', you: peer.id, code: this.code });
       this.pushLobby();
     } else if (m.t === 'bye') this._drop(peer);
-    else if ((m.t === 'aim' || m.t === 'throw') && this.game) {
+    else if ((m.t === 'aim' || m.t === 'throw' || m.t === 'item') && this.game) {
       const g = this.game.g;
       if (g.over || g.players[g.turn].owner !== peer.id) return;
       this._all(m, peer.id);
       if (m.t === 'aim') this.onAim?.(m.a);
+      else if (m.t === 'item') this.onItem?.(m.id);
       else this.onThrow?.(m.a);
     }
   }
@@ -150,7 +157,7 @@ export class HostSession extends Online {
 }
 
 export class ClientSession extends Online {
-  static async create(code, name) {
+  static async create(code, name, ball) {
     const s = new ClientSession();
     s.l = await joinRoom(code);
     s.code = code;
@@ -171,7 +178,7 @@ export class ClientSession extends Online {
           rej(new Error(m.why));
         }
       };
-      s.l.send({ t: 'join', name });
+      s.l.send({ t: 'join', name, ball });
     });
   }
   constructor() {
@@ -191,6 +198,7 @@ export class ClientSession extends Online {
     } else if (m.t === 'start') this.onStart?.(m.setup, m.g);
     else if (m.t === 'aim') this.onAim?.(m.a);
     else if (m.t === 'throw') this.onThrow?.(m.a);
+    else if (m.t === 'item') this.onItem?.(m.id);
     else if (m.t === 'state') this.onState?.(m.g, m.seq);
     else if (m.t === 'seat') this.onSeat?.(m.i, m.player);
     else if (m.t === 'end') this._ended();

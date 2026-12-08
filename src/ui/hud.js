@@ -25,10 +25,50 @@ export class Hud {
     this.power = $('#power i');
     this.spin = $('#spin i');
     this.darts = $('#darts');
+    this.fx = $('#fx');
+    this.items = $('#items');
+    this.gainEl = $('#gain');
+    this.gains = [];
+    this.onItem = null;
+    this.items.onclick = (e) => {
+      const b = e.target.closest('button');
+      if (b) this.onItem?.(b.dataset.id);
+    };
+  }
+  // badges for the items acting on the coming throw
+  setFx(list) {
+    this.fx.innerHTML = list.map((it) => `<span class="${it.kind}">${it.icon} ${it.name}</span>`).join('');
+  }
+  // the thrower's crate items: [{ id, icon, key, n, off }], or null to hide
+  setItems(list) {
+    this.items.innerHTML = (list || [])
+      .map((it) => `<button data-id="${it.id}" class="${it.kind}${it.off ? ' off' : ''}"><kbd>${it.key}</kbd>${it.icon}<b>${it.n}</b></button>`)
+      .join('');
+  }
+  // small toasts, one after another
+  gain(text, kind = 'coin') {
+    this.gains.push([text, kind]);
+    if (this.gains.length === 1) this._gain();
+  }
+  _gain() {
+    const el = this.gainEl;
+    const [text, kind] = this.gains[0];
+    el.textContent = text;
+    el.className = kind;
+    void el.offsetWidth;
+    el.classList.add('go');
+    setTimeout(() => {
+      this.gains.shift();
+      if (this.gains.length) this._gain();
+      else el.classList.remove('go');
+    }, 1100);
   }
   show(on) {
     this.el.hidden = !on;
-    if (!on) this.call.classList.remove('go');
+    if (!on) {
+      this.call.classList.remove('go');
+      this.setFx([]);
+    }
   }
   // `active` lets the chip stay lit on the thrower while their result is on screen
   setScore(g, active = g.turn) {

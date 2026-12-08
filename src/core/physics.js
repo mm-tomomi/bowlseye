@@ -8,9 +8,10 @@ import { hitAt, MISS } from './board.js';
 // result: { hit, x, y, miss } where x/y are offsets from the board centre and
 //         miss is null | 'gutter' | 'dead' | 'short' | 'rim' | 'wide' | 'long'
 export class Throw {
-  constructor(params, { bumpers = false, ball = DEFAULT_BALL } = {}) {
+  constructor(params, { bumpers = false, ball = DEFAULT_BALL, mods = {} } = {}) {
     this.ball = ball;
-    this.bumpers = bumpers;
+    this.bumpers = bumpers || !!mods.noGutter;
+    this.sure = !!mods.noMiss; // the ball is steered onto the board no matter what
     const R = ball.radius;
     const speed = ball.minSpeed + clamp01(params.power) * (ball.maxSpeed - ball.minSpeed);
     this.x = params.x;
@@ -74,7 +75,7 @@ export class Throw {
 
   _lane() {
     const R = this.ball.radius;
-    const mu = this.z > -LANE.oilEnd ? LANE.muOil : LANE.muDry;
+    const mu = (this.z > -LANE.oilEnd ? LANE.muOil : LANE.muDry) * (this.ball.grip ?? 1);
     // velocity of the contact patch relative to the lane
     const ux = this.vx + R * this.wz;
     const uz = this.vz - R * this.wx;
@@ -96,6 +97,7 @@ export class Throw {
       this.wx = this.vz / R;
       this.wz = -this.vx / R;
     }
+    if (this.sure && this.vz > -SURE.minRoll) this.vz = -SURE.minRoll;
     this.x += this.vx * DT;
     this.z += this.vz * DT;
 
@@ -161,7 +163,10 @@ export class Throw {
     const d = RAMP.startZ - this.z;
     const phi = Math.asin(Math.min(1, Math.max(0, d / RAMP.radius)));
     const h = RAMP.radius * (1 - Math.cos(phi));
-    if (this._e0 === undefined) this._e0 = this.vx * this.vx + this.vz * this.vz;
+    if (this._e0 === undefined) {
+      this._e0 = this.vx * this.vx + this.vz * this.vz;
+      if (this.sure) this._e0 = Math.max(this._e0, 2 * G * RAMP.height + SURE.minLaunch ** 2);
+    }
     const v2 = this._e0 - 2 * G * h;
     if (v2 < 0.2) {
       this._finish(MISS, 'short');
@@ -194,9 +199,24 @@ export class Throw {
       this.vx = (this.vx / hv2) * v * cc + this.x * RAMP.spread;
       this.vz = (this.vz / hv2) * v * cc;
       this.vy = v * s;
+      if (this.sure) this._steer();
       this.phase = 'flight';
       this.events.push({ type: 'launch' });
     }
+  }
+
+  // Bend the launch so the ball crosses the board plane inside the scoring area.
+  _steer() {
+    const t = (this.z - (BOARD.z + this.ball.radius)) / -this.vz;
+    let cx = this.x + this.vx * t;
+    let cy = this.y + this.vy * t - 0.5 * G * t * t - BOARD.centerY;
+    const r = Math.hypot(cx, cy);
+    const max = BOARD.radius * SURE.reach;
+    if (r <= max) return;
+    cx *= max / r;
+    cy *= max / r;
+    this.vx = (cx - this.x) / t;
+    this.vy = (cy + BOARD.centerY - this.y + 0.5 * G * t * t) / t;
   }
 
   _flight() {
@@ -291,6 +311,8 @@ export class Throw {
     }
   }
 }
+
+const SURE = { minRoll: 3.5, minLaunch: 7, reach: 0.86 };
 
 function clamp01(v) {
   return Math.min(1, Math.max(0, v));
