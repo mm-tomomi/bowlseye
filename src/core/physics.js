@@ -1,4 +1,5 @@
-import { G, LANE, RAMP, BOARD, PIT_FLOOR_Y, DEFAULT_BALL, DT } from '../config.js';
+import { G, LANE, RAMP, BOARD, CORN, PIT_FLOOR_Y, DEFAULT_BALL, DT } from '../config.js';
+import { ON, HOLE, OFF, GOO, cornPos, surfaceY, slopeAt, onBoard, landed, stepDiscs, packBags } from './corn.js';
 import { hitAt, MISS } from './board.js';
 import { obstacleAt, activeCount, JUMP_CLEAR } from './course.js';
 
@@ -10,11 +11,19 @@ const JUMP_V = 4.3; // hop: apex ~0.94 m, ~0.88 s in the air
 // params: { x, z, angle, power (0..1), spin (-1..1), t (course clock at release), jumps? (sim times) }
 // env:    { bumpers, ball, course (core/course.js, with .coin and .glow for this throw), mods }
 //         mods: { density, ghost, jumps } from powerups and hazards
+//         target: 'cornhole' swaps the dartboard for the goo board (core/corn.js); then
+//         bags = the balls already on it and seat = who is throwing
 // result: { hit, x, y, miss } where x/y are offsets from the board centre and
-//         miss is null | 'gutter' | 'dead' | 'short' | 'rim' | 'wide' | 'long'
+//         miss is null | 'gutter' | 'dead' | 'short' | 'rim' | 'wide' | 'long' | 'off'
+//         cornhole: hit = { n: 3 hole | 1 board | 0, m, bags } with every ball's final place
 export class Throw {
-  constructor(params, { bumpers = false, ball = DEFAULT_BALL, course = null, mods = {} } = {}) {
+  constructor(params, { bumpers = false, ball = DEFAULT_BALL, course = null, mods = {}, target = null, bags = [], seat = 0 } = {}) {
     this.ball = ball;
+    this.corn = target === 'cornhole';
+    this.seat = seat;
+    // every ball on the goo board; the one being thrown joins when it lands
+    this.discs = this.corn ? bags.map((b) => ({ ...b, vx: 0, vs: 0 })) : null;
+    this.me = null;
     this.bumpers = bumpers || !!mods.noGutter;
     this.sure = !!mods.noMiss; // the ball is steered onto the board no matter what
     this.course = course;
@@ -73,13 +82,17 @@ export class Throw {
       case 'ramp':
         return this._ramp();
       case 'flight':
-        return this._flight();
+        return this.corn ? this._cornFlight() : this._flight();
+      case 'goo':
+        return this._goo();
       case 'after':
         return this._after();
     }
   }
 
   _finish(hit, miss, x = 0, y = 0) {
+    // a cornhole throw that never reached the board still reports where the others sit
+    if (this.corn && !hit.bags) hit = { n: 0, m: 0, bags: packBags([...this.discs, { p: this.seat, x: 0, s: 0, st: OFF }]) };
     this.result = { hit, miss, x, y };
     this.events.push({ type: 'result' });
     return this.result;
@@ -229,7 +242,7 @@ export class Throw {
       this.vx = (this.vx / hv2) * v * cc + this.x * RAMP.spread;
       this.vz = (this.vz / hv2) * v * cc;
       this.vy = v * s;
-      if (this.sure) this._steer();
+      if (this.sure) this.corn ? this._steerCorn() : this._steer();
       this.phase = 'flight';
       this.events.push({ type: 'launch' });
     }
@@ -298,6 +311,117 @@ export class Throw {
     if (this.y <= PIT_FLOOR_Y + R) {
       this._finish(MISS, 'short', this.x, this.y - BOARD.centerY);
       this.phase = 'after';
+    }
+  }
+
+  // ---- cornhole: flight onto the goo board, then every ball on it slides to rest ----
+
+  // Where a launch from here comes down on the board's plane: { x, s, t }.
+  _landing() {
+    const R = this.ball.radius;
+    let { x, y, z, vy } = this;
+    let t = 0;
+    while (y - R > surfaceY(z) && y > PIT_FLOOR_Y && t < 6) {
+      vy -= G * DT;
+      x += this.vx * DT;
+      y += vy * DT;
+      z += this.vz * DT;
+      t += DT;
+    }
+    return { x, s: slopeAt(z), t };
+  }
+
+  // MAGNET: bend the launch so the ball comes down well inside the board.
+  _steerCorn() {
+    const at = this._landing();
+    const hx = (CORN.width / 2) * SURE.reach;
+    const x = Math.max(-hx, Math.min(hx, at.x));
+    const s = Math.max(CORN.length * 0.2, Math.min(CORN.length * 0.6, at.s));
+    if (x === at.x && s === at.s) return;
+    const to = cornPos(x, s, this.ball.radius + CORN.sink);
+    const t = Math.max(0.35, at.t);
+    this.vx = (to.x - this.x) / t;
+    this.vz = (to.z - this.z) / t;
+    this.vy = (to.y - this.y + 0.5 * G * t * t) / t;
+  }
+
+  _cornFlight() {
+    const R = this.ball.radius;
+    const px = this.x;
+    const pz = this.z;
+    const ph = this.y - R - surfaceY(this.z);
+    this.vy -= G * DT;
+    this.x += this.vx * DT;
+    this.y += this.vy * DT;
+    this.z += this.vz * DT;
+    const h = this.y - R - surfaceY(this.z);
+    if (!this.cross && ph > 0 && h <= 0) {
+      const k = ph / (ph - h);
+      const cx = px + (this.x - px) * k;
+      const cs = slopeAt(pz + (this.z - pz) * k);
+      this.cross = { x: cx, y: cs }; // for the solver: across, and how far up the board
+      if (onBoard(cx, cs)) {
+        const speed = Math.hypot(this.vx, this.vy, this.vz);
+        this.me = landed(this.seat, cx, cs, this.vx, this.vy, this.vz, this.sure ? GOO.keep * 0.4 : GOO.keep);
+        this.discs.push(this.me);
+        Object.assign(this, cornPos(cx, cs, R));
+        this.vx = this.vy = this.vz = 0;
+        this.phase = 'goo';
+        this.events.push({ type: 'splat', speed });
+        return;
+      }
+      this._finish(MISS, cs < 0 ? 'short' : cs > CORN.length ? 'long' : 'wide');
+    }
+    const wall = BOARD.z - 0.3 + R;
+    if (this.z <= wall) {
+      this.z = wall;
+      this.vz = -this.vz * 0.3;
+      this.vx *= 0.5;
+      if (!this.result) this._finish(MISS, 'long');
+      this.events.push({ type: 'impact', scored: false });
+    }
+    if (this.y <= PIT_FLOOR_Y + R && !this.result) this._finish(MISS, 'short');
+    if (this.result) this.phase = 'after';
+  }
+
+  _goo() {
+    const R = this.ball.radius;
+    const me = this.me;
+    const moving = stepDiscs(this.discs, R, this.events);
+    if (me.st === ON) {
+      Object.assign(this, cornPos(me.x, me.s, R));
+      this.wx *= 0.9;
+      this.wz *= 0.9;
+    } else {
+      // through the hole or over the edge: the ball itself just drops
+      if (!this.fell) {
+        this.fell = true;
+        const out = me.st === OFF;
+        this.vx = out ? me.vx : 0;
+        this.vy = out ? me.vs * Math.sin(CORN.tilt) : 0;
+        this.vz = out ? -me.vs * Math.cos(CORN.tilt) : 0;
+      }
+      this._drop();
+    }
+    if (moving) return;
+    const n = me.st === HOLE ? 3 : me.st === ON ? 1 : 0;
+    this._finish({ n, m: n ? 1 : 0, bags: packBags(this.discs) }, n ? null : 'off');
+    this.phase = 'after';
+    this.rest = me.st === ON;
+  }
+
+  // free fall to the pit floor, for a ball that has left the board
+  _drop() {
+    const floor = PIT_FLOOR_Y + this.ball.radius;
+    this.vy -= G * DT;
+    this.x += this.vx * DT;
+    this.y += this.vy * DT;
+    this.z += this.vz * DT;
+    if (this.y < floor) {
+      this.y = floor;
+      this.vy = -this.vy * 0.25;
+      this.vx *= 0.6;
+      this.vz *= 0.6;
     }
   }
 
@@ -393,6 +517,7 @@ export class Throw {
       return;
     }
     const R = this.ball.radius;
+    if (this.me?.st === HOLE) return this._drop(); // it stays inside the stand
     this.vy -= G * DT;
     this.x += this.vx * DT;
     this.y += this.vy * DT;
@@ -410,6 +535,11 @@ export class Throw {
     const wall = BOARD.z - 0.3 + R;
     if (this.z < wall) {
       this.z = wall;
+      this.vz = Math.abs(this.vz) * 0.3;
+    }    // a ball that came up short meets the front of the goo board's stand
+    if (this.corn && this.cross?.y < 0 && this.z < CORN.frontZ + R) {
+      this.z = CORN.frontZ + R;
+      if (this.vz < -1) this.events.push({ type: 'bounce', speed: -this.vz });
       this.vz = Math.abs(this.vz) * 0.3;
     }
   }

@@ -39,6 +39,20 @@ BOARD.z = RAMP.endZ - BOARD.gap;
 
 export const PIT_FLOOR_Y = -0.35;
 
+// The cornhole side mode: a tilted slab of goo in the pit, where the dartboard hangs in every
+// other mode. Positions on it are (x across, s up the slope from the front edge).
+export const CORN = {
+  width: 1.7,
+  length: 2.8,
+  tilt: (18 * Math.PI) / 180,
+  frontY: 0.55, // height of the playing surface at its front edge
+  gap: 2.5, // ramp lip to the front edge
+  hole: 0.27, // radius
+  holeS: 2.05, // hole centre, measured up the slope
+  sink: 0.03, // how deep a ball sits in the goo
+};
+CORN.frontZ = RAMP.endZ - CORN.gap;
+
 // Every ball is described by the same stat block; the shop balls are in balls.js.
 export const DEFAULT_BALL = {
   id: 'house',
@@ -57,3 +71,5 @@ export const AIM = {
 };
 
 export const DT = 1 / 240;
+
+export const SEAT_COLORS = ['#ffd23f', '#ff3d7f', '#27e0c8', '#7b5cff', '#ff8a3d', '#4cd964'];

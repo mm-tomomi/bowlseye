@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { BOARD, RAMP, DEFAULT_BALL } from '../config.js';
+import { BOARD, RAMP, CORN, DEFAULT_BALL } from '../config.js';
 import { buildWorld } from './world.js';
 import { guideTexture } from './textures.js';
 import { skinTexture, skinSurface } from './skins.js';
@@ -115,8 +115,9 @@ export class Stage {
   }
 
   // --- camera shots ---
-  aimShot(x, z, angle) {
-    this.wantPos.set(x * 0.85 - Math.sin(angle) * 3.4, 1.7, z + 4.2);
+  // `high` lifts the camera so the goo board's slope shows over the ramp
+  aimShot(x, z, angle, high = false) {
+    this.wantPos.set(x * 0.85 - Math.sin(angle) * 3.4, high ? 2.5 : 1.7, z + 4.2);
     this.wantLook.set(x + Math.sin(angle) * 9, 0.35, z - 9);
   }
   rollShot(x, y, z) {
@@ -130,6 +131,11 @@ export class Stage {
   boardShot(x = 0, y = 0) {
     this.wantPos.set(x * 0.3, BOARD.centerY + 0.1 + y * 0.15, BOARD.z + 7.2);
     this.wantLook.set(x * 0.4, BOARD.centerY + 0.35 + y * 0.25, BOARD.z);
+  }
+  // looking down on the goo board from behind the ramp lip
+  cornShot(x = 0, flying = false) {
+    this.wantPos.set(x * 0.25, flying ? 3.0 : 3.5, CORN.frontZ + (flying ? 4.4 : 3.3));
+    this.wantLook.set(x * 0.4, CORN.frontY + 0.45, CORN.frontZ - CORN.length * 0.5);
   }
   menuShot(t) {
     this.wantPos.set(Math.sin(t * 0.12) * 1.7, 1.9 + Math.sin(t * 0.09) * 0.25, 5.2);

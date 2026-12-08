@@ -2,12 +2,13 @@ import { MODE_LIST, MODES, defaultOptions } from '../core/rules/index.js';
 import { CPU_LEVELS } from '../cpu.js';
 import { COURSES, COURSE_LIST } from '../core/course.js';
 import { store } from '../store.js';
+import { SEAT_COLORS } from '../config.js';
 import { chipHTML } from './hud.js';
 import { audio } from '../audio/audio.js';
 import { jukebox } from '../audio/jukebox.js';
 
 const screen = document.querySelector('#screen');
-const COLORS = ['#ffd23f', '#ff3d7f', '#27e0c8', '#7b5cff', '#ff8a3d', '#4cd964'];
+const COLORS = SEAT_COLORS;
 const KEYS = `<div class="keys">
   <span><kbd>W A S D</kbd>MOVE</span><span><kbd>RIGHT DRAG</kbd>AIM</span><span><kbd>WHEEL</kbd>SPIN</span>
   <span><kbd>LEFT DRAG</kbd>POWER</span><span><kbd>SPACE</kbd>THROW</span></div>`;
@@ -138,7 +139,7 @@ export function showOnline({ code = '', error = '', onHost, onJoin, onBack }) {
 
 // One panel for local setup and for the online lobby.
 //   role: 'local' | 'host' | 'client'; s is edited in place and onChange fires after every edit.
-export function showSetup({ s, role = 'local', code, me, onChange, onCourse, onStart, onBack }) {
+export function showSetup({ s, role = 'local', code, me, onChange, onCourse, onMode, onStart, onBack }) {
   const edit = role !== 'client';
   const optsFor = {};
   MODE_LIST.forEach((m) => (optsFor[m.id] = { ...defaultOptions(m), ...(m.id === s.modeId ? s.opts : {}) }));
@@ -167,6 +168,7 @@ export function showSetup({ s, role = 'local', code, me, onChange, onCourse, onS
     const m = MODES[s.modeId];
     const o = optsFor[m.id];
     title.textContent = m.name;
+    onMode?.(m.id);
     opts.replaceChildren();
     for (const def of m.options) {
       const add = (label, on, set) => {

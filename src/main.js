@@ -10,6 +10,7 @@ import { audio } from './audio/audio.js';
 import { showSettings, showTitle, showSetup, showOnline, showOver, showPause, showNotice, newSetup, clearScreen } from './ui/menus.js';
 import { showShop } from './ui/shop.js';
 import { profile, dressSeats } from './profile.js';
+import { MODES } from './core/rules/index.js';
 
 async function boot() {
   // board numbers and the neon sign are drawn to canvas, so the font must be ready first
@@ -21,6 +22,7 @@ async function boot() {
   const input = new Input(canvas);
   const game = new Game(stage, hud, input);
   const onCourse = (id) => game.state === 'idle' && game.preview(id);
+  const onMode = (id) => game.state === 'idle' && stage.world.setTarget(MODES[id].target);
   let session = null; // the online room we are in, if any
   let menuOpen = false;
 
@@ -30,6 +32,7 @@ async function boot() {
     stage.setBall(0, 0.1085, 1.6);
     stage.setSkin(profile.myBall());
     stage.showcase = null;
+    stage.world.setTarget(null);
     menuOpen = false;
   };
   const leave = () => {
@@ -56,7 +59,7 @@ async function boot() {
       play(setup, new LocalSession());
       game.onOver = (g) => showOver(g, [['MENU', title], ['AGAIN', () => start(setup), true]], game.earned);
     };
-    showSetup({ s, onCourse, onStart: start, onBack: title });
+    showSetup({ s, onCourse, onMode, onStart: start, onBack: title });
   };
 
   // ---- online ----
@@ -90,7 +93,7 @@ async function boot() {
         };
         s.onLobby = (lobby) => {
           idle();
-          showSetup({ s: lobby, role: 'client', code: s.code, me: s.me, onCourse, onBack: leave });
+          showSetup({ s: lobby, role: 'client', code: s.code, me: s.me, onCourse, onMode, onBack: leave });
         };
         s.onStart = (setup, g) => {
           play(setup, s, g);
@@ -111,6 +114,7 @@ async function boot() {
         me: s.me,
         onChange: () => s._all({ t: 'lobby', lobby: s.lobby }),
         onCourse,
+        onMode,
         onBack: leave,
         onStart: start,
       });

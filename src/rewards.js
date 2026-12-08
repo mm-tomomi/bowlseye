@@ -41,7 +41,7 @@ export function earnedTrophies(p) {
   const got = [];
   if (s.wins >= 1) got.push('win');
   if (s.wins >= 10) got.push('regular');
-  if (MODE_LIST.every((m) => s.modes.includes(m.id))) got.push('tour');
+  if (MODE_LIST.every((m) => m.side || s.modes.includes(m.id))) got.push('tour');
   if (s.crates >= 10) got.push('gambler');
   if (s.designs >= 1) got.push('artist');
   if (BALLS.every((b) => p.owned.includes(b.id))) got.push('hog');

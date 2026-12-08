@@ -78,6 +78,12 @@ export const synth = {
     thump(ctx, out, { f0: 95, f1: 45, dur: 0.2, gain: 0.8 * s });
     burst(ctx, out, { f0: 500, f1: 200, dur: 0.06, gain: 0.25 * s });
   },
+  // ball into goo
+  splat(ctx, out, s) {
+    thump(ctx, out, { f0: 130, f1: 38, dur: 0.28, gain: 0.8 * s });
+    burst(ctx, out, { f0: 1100, f1: 160, q: 2.5, dur: 0.3, gain: 0.55 * s });
+    burst(ctx, out, { type: 'bandpass', f0: 500, f1: 1400, q: 5, dur: 0.12, gain: 0.3 * s, delay: 0.1 });
+  },
   click(ctx, out, s) {
     thump(ctx, out, { f0: 900, f1: 500, dur: 0.045, gain: 0.18 * s });
   },

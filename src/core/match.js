@@ -32,7 +32,7 @@ export function applyThrow(g, hit) {
   g.dart++;
   let note = r.note;
   if (r.win) return finish(g, r.win, note);
-  if (!r.endTurn && g.dart < THROWS_PER_TURN) return { note, turnEnded: false, over: false };
+  if (!r.endTurn && g.dart < (mode.throws || THROWS_PER_TURN)) return { note, turnEnded: false, over: false };
 
   const e = mode.turnEnd?.(g) || {};
   note = note || e.note;
@@ -49,6 +49,7 @@ export function applyThrow(g, hit) {
   g.dart = 0;
   g.hits = [];
   const s = mode.roundStart?.(g) || {};
+  note = note || s.note;
   if (s.win) return finish(g, s.win, note);
   mode.turnStart?.(g);
   return { note, turnEnded: true, over: false };
@@ -61,3 +62,6 @@ function finish(g, winners, note) {
 }
 
 export const modeOf = (g) => MODES[g.modeId];
+
+// What the mode adds to a throw's physics environment (see Throw): nothing for the dart games.
+export const fieldOf = (g) => modeOf(g).field?.(g) || {};

@@ -1,6 +1,6 @@
 import { openRoom, joinRoom } from './transport.js';
 import { Throw } from '../core/physics.js';
-import { applyThrow } from '../core/match.js';
+import { applyThrow, fieldOf } from '../core/match.js';
 import { ballById, cleanBall } from '../balls.js';
 import { useItem, modsFor, spendItems } from '../core/items.js';
 import { makeCourse } from '../core/course.js';
@@ -113,7 +113,7 @@ export class HostSession extends Online {
     const p = g.players[g.turn];
     if (from ? p.owner !== from : p.owner !== this.me && !p.cpu) return false;
     // kept so the throw can be scored again if the ball is hopped while it rolls
-    this.last = { a, from, before: clone(g), env: { ...this.env, ball: ballById(p.ball?.id), mods: modsFor(g) }, jumps: [] };
+    this.last = { a, from, before: clone(g), env: { ...this.env, ball: ballById(p.ball?.id), mods: modsFor(g), ...fieldOf(g) }, jumps: [] };
     this.seq++;
     const state = this._score(g);
     this._all({ t: 'throw', a, seq: this.seq, g: state });

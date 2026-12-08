@@ -3,6 +3,7 @@ import { LANE, RAMP, BOARD, PIT_FLOOR_Y } from '../config.js';
 import * as T from './textures.js';
 import { buildActors } from './actors.js';
 import { THEMES, PITCH, CEIL_Y } from './themes.js';
+import { buildGoo } from './goo.js';
 
 const std = (o) => new THREE.MeshStandardMaterial(o);
 
@@ -150,6 +151,7 @@ export function buildWorld(scene) {
   scene.add(spot, spot.target);
 
   const actors = buildActors(scene);
+  const goo = buildGoo(scene);
   const laneMaps = { alley: mat.lane.map };
   let theme = null;
   let themeId = null;
@@ -202,6 +204,15 @@ export function buildWorld(scene) {
       mat.divider.metalness = L.divider ? 0 : 0.3;
       mat.divider.roughness = L.divider ? 0.9 : 0.5;
     },
+    // what the ramp throws at: the dartboard, or the goo board for 'cornhole'
+    setTarget(target) {
+      const corn = target === 'cornhole';
+      board.visible = !corn;
+      goo.root.visible = corn;
+      if (!corn) goo.setBags([]);
+      spot.target.position.copy(corn ? goo.spotAt : new THREE.Vector3(0, BOARD.centerY, BOARD.z));
+    },
+    setBags: goo.setBags,
     setBumpers(on) {
       bumpers.visible = on;
     },
@@ -228,6 +239,7 @@ export function buildWorld(scene) {
       pulse += dt;
       theme?.update?.(dt, t);
       actors.update(dt, t, tau, gone);
+      goo.update(dt, t);
       hlMat.opacity = 0.7 + Math.sin(pulse * 4.2) * 0.3;
       bulbs.forEach((m, i) => m.color.setHex((Math.floor(t * 3) + i) % 3 === 0 ? 0xfff6c8 : 0xb0780e));
       if (markT > 0) {
