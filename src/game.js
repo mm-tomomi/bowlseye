@@ -4,18 +4,19 @@ import { ITEM, ITEMS, canUse, useItem, activeItems, modsFor, spendItems } from '
 import { trickShots, FINISH, WIN } from './rewards.js';
 import { profile } from './profile.js';
 import { Throw } from './core/physics.js';
-import { createGame, applyThrow, modeOf, THROWS_PER_TURN } from './core/match.js';
+import { createGame, applyThrow, modeOf, fieldOf, THROWS_PER_TURN } from './core/match.js';
+import { ON } from './core/corn.js';
 import { hitLabel } from './core/board.js';
 import { cpuPlan } from './cpu.js';
 import { LocalSession } from './net/session.js';
 import { audio } from './audio/audio.js';
 import { makeCourse, activeCount, coinFor, glowFor, KINDS, BONUS } from './core/course.js';
 
-const MISS_TEXT = { gutter: 'GUTTER', dead: 'DEAD BALL', short: 'SHORT', rim: 'OFF THE RIM', wide: 'WIDE', long: 'LONG' };
+const MISS_TEXT = { gutter: 'GUTTER', dead: 'DEAD BALL', short: 'SHORT', rim: 'OFF THE RIM', wide: 'WIDE', long: 'LONG', off: 'SLID OFF' };
 const AIM_KEYS = ['x', 'z', 'angle', 'power', 'spin'];
 const CPU_TRIES = { easy: 1, medium: 3, hard: 6 }; // how patiently a CPU waits for a gap in the traffic
 const BONUS_LABEL = { coin: 'COIN', glow: 'GLOW SPOT', elf: 'ELF', worker: 'SORRY' };
-const freshAim = () => ({ x: 0, z: 1.4, angle: 0, power: 0.42, spin: 0 });
+const freshAim = (corn) => ({ x: 0, z: 1.4, angle: 0, power: corn ? 0.25 : 0.42, spin: 0 });
 
 // Drives one match: aim -> roll -> score -> next throw.
 export class Game {
@@ -50,7 +51,9 @@ export class Game {
     this.mods = this.env.mods;
     this.earned = 0;
     this.g = g || createGame(setup.modeId, setup.opts, setup.players);
-    this.aims = setup.players.map(freshAim);
+    this.corn = modeOf(this.g).target === 'cornhole';
+    this.stage.world.setTarget(modeOf(this.g).target);
+    this.aims = setup.players.map(() => freshAim(this.corn));
     this.seq = 0;
     this.queue = [];
     this.remoteAim = null;
@@ -145,6 +148,9 @@ export class Game {
     else if (e.type === 'smash') audio.play('smash');
     else if (e.type === 'block') audio.play(e.kind === 'rock' ? 'rock' : 'block', e.speed / 6 + 0.3);
     else if (e.type === 'hop') audio.play('launch', 0.4);
+    else if (e.type === 'splat') audio.play('splat', e.speed / 9);
+    else if (e.type === 'knock') audio.play('bumper', e.speed / 3);
+    else if (e.type === 'hole') audio.play('gutter', 0.8);
   }
 
   stop() {
@@ -161,6 +167,7 @@ export class Game {
     this.stage.world.actors.setCoin(null);
     this.stage.world.actors.setGlow(null);
     this.stage.world.setBumpers(false);
+    this.stage.world.setBags([]);
     this.stage.gone = null;
   }
 
@@ -178,6 +185,8 @@ export class Game {
     this.env.ball = ballById(this.player.ball?.id);
     this.stage.setSkin(cleanBall(this.player.ball));
     this.mods = this.env.mods = this.getMods(g.turn, this.player);
+    Object.assign(this.env, fieldOf(g));
+    this.showBags(g.data.bags);
     this.bumps = 0;
     // this turn's coin and glow spot; each seat can take each of them once
     this.key = g.round + ':' + g.turn;
@@ -193,12 +202,23 @@ export class Game {
     this.stage.world.setTargets(modeOf(g).targets(g));
     this.stage.resetBallSpin();
     this.hud.setScore(g);
-    this.hud.setDarts(g.dart, THROWS_PER_TURN);
+    this.pips();
     this.input.aim = this.aim;
     this.hud.aimVisible(true);
     this.takeControl();
     this.syncAim();
     if (cut) this.stage.cut();
+  }
+
+  // The balls sitting in the goo, each in its thrower's own skin.
+  showBags(bags) {
+    if (this.corn) this.stage.world.setBags(bags || [], this.g.players);
+  }
+
+  // throws used this turn (cornhole: balls thrown this inning)
+  pips(extra = 0, full = false) {
+    const p = modeOf(this.g).pips?.(this.g) || { used: this.g.dart, total: THROWS_PER_TURN };
+    this.hud.setDarts(full ? p.total : p.used + extra, p.total);
   }
 
   // The host's copy of the match replaces ours after every throw.
@@ -309,7 +329,7 @@ export class Game {
     // a tipsy player's guide line can't be trusted
     const wob = this.mods.drunk ? Math.sin(this.stage.time * 1.9) * 0.022 : 0;
     this.stage.showGuide(true, a.x, a.z, a.angle + wob, a.power);
-    this.stage.aimShot(a.x, a.z, a.angle);
+    this.stage.aimShot(a.x, a.z, a.angle, this.corn);
     this.hud.setAim(a);
     this.stage.world.actors.setCourse(this.course, activeCount(this.course, this.mods.density));
     if (this.state !== 'watch') this.session.sendAim({ ...a, t: this.tau });
@@ -338,16 +358,20 @@ export class Game {
     const g = this.g;
     const res = this.sim.result;
     const who = g.turn;
+    const mode = modeOf(g);
     const hits = [...g.hits, res.hit];
+    const pip = mode.pips?.(g);
     const out = applyThrow(g, res.hit);
     spendItems(g, who);
-    for (const t of trickShots(hits, this.bumps)) this.bonus(t.coins, t.label, t.trophy);
+    for (const t of mode.tricks ? mode.tricks(res.hit, this.bumps) : trickShots(hits, this.bumps)) this.bonus(t.coins, t.label, t.trophy);
     this.scored = true;
     this.out = out;
     if (res.hit.m || res.miss === 'rim') this.stage.world.showMark(res.x, res.y, !!res.hit.m);
-    this.hud.callout(res.hit.m ? hitLabel(res.hit) : (res.miss === 'dead' && this.sim.blocked && 'BLOCKED') || MISS_TEXT[res.miss] || 'MISS', out.note, res.hit.m ? 'hit' : 'miss');
+    const text = mode.label?.(res.hit, res.miss) || (res.hit.m ? hitLabel(res.hit) : (res.miss === 'dead' && this.sim.blocked && 'BLOCKED') || MISS_TEXT[res.miss] || 'MISS');
+    this.hud.callout(text, out.note, res.hit.m ? 'hit' : 'miss');
     this.hud.setScore(g, who);
-    this.hud.setDarts(out.turnEnded ? THROWS_PER_TURN : g.dart, THROWS_PER_TURN);
+    if (pip) this.hud.setDarts(pip.used + 1, pip.total);
+    else this.pips(0, out.turnEnded);
   }
 
   update(dt) {
@@ -383,7 +407,9 @@ export class Game {
       st.setBall(s.x, s.y, s.z);
       st.spinBall(s.wx, s.wy, s.wz, dt);
       if (s.result && !this.scored) this.score();
+      if (this.corn) this.stage.world.setBags(s.discs, this.g.players, s.me);
       if (s.phase === 'lane' || s.phase === 'gutter') st.rollShot(s.x, s.y, s.z);
+      else if (this.corn) st.cornShot(s.x, s.phase === 'ramp' || s.phase === 'flight');
       else if (s.phase === 'ramp' || s.phase === 'flight') st.flightShot(s.x, s.y, s.z);
       else if (s.result.hit.m || s.result.miss === 'rim') st.boardShot(s.result.x, s.result.y);
       if (s.done) {
