@@ -21,5 +21,5 @@ npm run build    # static site in dist/
 
 ## Hosting
 
-Static only. On Cloudflare, connect the repo with build command `npm run build`;
-`wrangler.jsonc` serves `dist/`.
+Static only. On Cloudflare, connect the repo with build command `npm run build` and
+production branch `main`; `wrangler.jsonc` serves `dist/`. Every push to `main` deploys.
