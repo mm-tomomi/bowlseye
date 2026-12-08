@@ -677,6 +677,12 @@ input {
   font-family: var(--display);
   font-size: 18px;
 }
+.track {
+  margin-top: -6px;
+  font-size: 13px;
+  letter-spacing: 0.14em;
+  opacity: 0.55;
+}
 .vol input {
   appearance: none;
   -webkit-appearance: none;

@@ -5,11 +5,15 @@ import { synth, noiseBuffer } from './synth.js';
 const FILES = import.meta.glob('./files/*.{ogg,mp3,wav}', { eager: true, query: '?url', import: 'default' });
 const urlFor = (name) => Object.entries(FILES).find(([p]) => p.split('/').pop().split('.')[0] === name)?.[1];
 
+// Credit shown beside the music slider (the licence requires it); change it with files/music.*
+const TRACK = 'CAREFREE · KEVIN MACLEOD';
+
 // Three buses: ambience, sfx, music. Nothing starts until the first click or key press.
 class Audio {
   constructor() {
     this.vol = { ...store.get('settings') };
     this.samples = {};
+    this.track = urlFor('music') ? TRACK : '';
     this.onMusicVolume = null;
     const wake = () => this.start();
     window.addEventListener('pointerdown', wake, { once: true });
@@ -25,9 +29,28 @@ class Audio {
       g.gain.value = this.vol[k];
       g.connect(ctx.destination);
     }
-    for (const name of ['roll', 'impact', 'rim', 'bumper', 'gutter', 'launch', 'thud', 'click', 'ambience', 'music']) this._load(name);
+    for (const name of ['roll', 'impact', 'rim', 'bumper', 'gutter', 'launch', 'thud', 'click', 'ambience']) this._load(name);
     this._roll();
     this._ambience();
+    this._music();
+  }
+
+  // the music track is streamed rather than decoded whole, to keep memory small
+  _music() {
+    const url = urlFor('music');
+    if (!url) return;
+    const el = (this.musicEl = new window.Audio(url));
+    el.loop = true;
+    this.ctx.createMediaElementSource(el).connect(this.bus.music);
+    if (!this.musicHeld) el.play().catch(() => {});
+  }
+
+  // step aside while the player's own YouTube music is on
+  holdMusic(on) {
+    this.musicHeld = on;
+    if (!this.musicEl) return;
+    if (on) this.musicEl.pause();
+    else this.musicEl.play().catch(() => {});
   }
 
   async _load(name) {
@@ -36,7 +59,7 @@ class Audio {
     try {
       const buf = await (await fetch(url)).arrayBuffer();
       this.samples[name] = await this.ctx.decodeAudioData(buf);
-      if (name === 'ambience' || name === 'music' || name === 'roll') this._loop(name);
+      if (name === 'ambience' || name === 'roll') this._loop(name);
     } catch {
       /* keep the synthesized version */
     }
@@ -47,6 +70,11 @@ class Audio {
     const src = this.ctx.createBufferSource();
     src.buffer = this.samples[name];
     src.loop = true;
+    if (/\.mp3$/.test(urlFor(name))) {
+      // skip the encoder padding at each end of an mp3 so the loop has no gap
+      src.loopStart = 0.08;
+      src.loopEnd = src.buffer.duration - 0.08;
+    }
     if (name === 'roll') {
       this.rollSrc?.stop();
       this.rollSrc = src;
@@ -92,7 +120,7 @@ class Audio {
       this.rollFilter.frequency.setTargetAtTime(surface === 'gutter' ? 900 : 140 + k * 320, t, 0.08);
       this.rollFilter.Q.setTargetAtTime(surface === 'gutter' ? 3 : 0.6, t, 0.08);
     }
-    if (this.rollSrc) this.rollSrc.playbackRate.setTargetAtTime(0.7 + k * 0.6, t, 0.08);
+    if (this.rollSrc) this.rollSrc.playbackRate.setTargetAtTime((0.7 + k * 0.6) * (!this.rollFilter && surface === 'gutter' ? 1.35 : 1), t, 0.08);
   }
 
   _roll() {

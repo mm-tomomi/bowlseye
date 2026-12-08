@@ -50,6 +50,7 @@ class Jukebox {
             onStateChange: (e) => {
               if (e.data === YT.PlayerState.ENDED && !this.items[this.i].list) this.next();
               this.playing = e.data === YT.PlayerState.PLAYING || e.data === YT.PlayerState.BUFFERING;
+              audio.holdMusic(this.playing);
               this.onChange?.();
             },
             onError: () => this.next(),

@@ -34,6 +34,7 @@ export function showSettings(onBack) {
       ${[['ambience', 'AMBIENCE'], ['sfx', 'EFFECTS'], ['music', 'MUSIC']]
         .map(([k, label]) => `<label class="vol"><span>${label}</span><input type="range" min="0" max="1" step="0.01" data-k="${k}" /></label>`)
         .join('')}
+      ${audio.track ? `<div class="track">♪ ${audio.track}</div>` : ''}
       <textarea class="links" rows="3" spellcheck="false" placeholder="YOUTUBE LINKS"></textarea>
       <div class="row"><button class="arrow" data-toggle>▶</button><button class="arrow" data-next>⏭</button></div>
       <button class="btn ghost" data-back>BACK</button>
