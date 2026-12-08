@@ -1,13 +1,18 @@
 import { openRoom, joinRoom } from './transport.js';
+import { Throw } from '../core/physics.js';
+import { applyThrow } from '../core/match.js';
 
 // The game talks to a session, never to the network directly.
 //
 //   control(seat)  who drives a seat from this browser: 'local' | 'cpu' | 'remote'
 //   sendAim(aim)   the active player's live aim, so everyone else's camera sits behind their ball
 //   sendThrow(aim) the final throw; physics is deterministic, so every client replays it
-//   sendState(g)   the host's copy of the match, which clients adopt after each throw
 //
-// The host's browser is the authority for an online room and must stay open.
+// The host's browser is the authority for an online room and must stay open. It keeps its
+// own copy of the match and scores every throw the moment it arrives, without waiting for
+// anyone's animation, then sends the throw on with a sequence number and the resulting
+// match. Browsers that render slowly or sit in a background tab can never block or
+// desync the room: they replay throws in order and skip ahead if they fall behind.
 const PING_MS = 2000;
 const DEAD_MS = 12000;
 const AIM_MS = 60;
@@ -23,14 +28,13 @@ export class LocalSession {
   }
   sendAim() {}
   sendThrow() {}
-  sendState() {}
   close() {}
 }
 
 class Online {
   constructor() {
     this.online = true;
-    this.onAim = this.onThrow = this.onState = this.onSeat = null; // set by the game
+    this.onAim = this.onThrow = this.onSeat = this.onResync = null; // set by the game
     this.onLobby = this.onStart = this.onEnd = null; // set by the menus
     this._aimAt = 0;
   }
@@ -43,9 +47,6 @@ class Online {
     if (now - this._aimAt < AIM_MS) return;
     this._aimAt = now;
     this._out({ t: 'aim', a });
-  }
-  sendThrow(a) {
-    this._out({ t: 'throw', a });
   }
 }
 
@@ -86,26 +87,43 @@ export class HostSession extends Online {
       peer.l.send({ t: 'welcome', you: peer.id, code: this.code });
       this.pushLobby();
     } else if (m.t === 'bye') this._drop(peer);
-    else if ((m.t === 'aim' || m.t === 'throw') && this.game) {
-      const g = this.game.g;
-      if (g.over || g.players[g.turn].owner !== peer.id) return;
+    else if (m.t === 'aim' && this.auth) {
+      if (this.auth.over || this.auth.players[this.auth.turn].owner !== peer.id) return;
       this._all(m, peer.id);
-      if (m.t === 'aim') this.onAim?.(m.a);
-      else this.onThrow?.(m.a);
+      this.onAim?.(m.a);
+    } else if (m.t === 'throw' && this.auth) {
+      // a throw that does not fit the match as the host has it: put that player back in step
+      if (m.seq !== this.seq + 1 || !this._submit(m.a, peer.id)) peer.l.send({ t: 'resync', g: this.auth, seq: this.seq });
     }
+  }
+  // Score a throw on the host's copy of the match and pass it to everyone.
+  _submit(a, from) {
+    const g = this.auth;
+    if (!g || g.over) return false;
+    const p = g.players[g.turn];
+    if (from ? p.owner !== from : p.owner !== this.me && !p.cpu) return false;
+    applyThrow(g, new Throw(a, this.env).resolve().hit);
+    this.seq++;
+    const state = clone(g);
+    this._all({ t: 'throw', a, seq: this.seq, g: state });
+    this.onThrow?.(a, this.seq, state);
+    return true;
+  }
+  sendThrow(a) {
+    this._submit(a, null);
   }
   _drop(peer) {
     if (!this.peers.delete(peer.id)) return;
     peer.l.close();
     if (!peer.joined) return;
-    if (this.game && !this.game.g.over) {
+    if (this.auth && !this.auth.over) {
       // mid-match: a CPU takes the seat
-      this.game.g.players.forEach((p, i) => {
+      this.auth.players.forEach((p, i) => {
         if (p.owner !== peer.id) return;
         p.owner = null;
         p.cpu = 'medium';
         this._all({ t: 'seat', i, player: p });
-        this.onSeat?.(i, p);
+        this.onSeat?.(i, { ...p });
       });
       this.lobby.players = this.lobby.players.filter((p) => p.owner !== peer.id);
     } else {
@@ -133,14 +151,14 @@ export class HostSession extends Online {
   // game is created by the caller from the lobby, then shared
   started(game, setup) {
     this.game = game;
-    this._all({ t: 'start', setup, g: game.g });
+    this.auth = clone(game.g);
+    this.seq = 0;
+    this.env = { bumpers: setup.bumpers };
+    this._all({ t: 'start', setup, g: this.auth });
   }
   toLobby() {
-    this.game = null;
+    this.game = this.auth = null;
     this.pushLobby();
-  }
-  sendState(g, seq) {
-    this._all({ t: 'state', g, seq });
   }
   close() {
     clearInterval(this.timer);
@@ -190,8 +208,8 @@ export class ClientSession extends Online {
       this.onLobby?.(m.lobby);
     } else if (m.t === 'start') this.onStart?.(m.setup, m.g);
     else if (m.t === 'aim') this.onAim?.(m.a);
-    else if (m.t === 'throw') this.onThrow?.(m.a);
-    else if (m.t === 'state') this.onState?.(m.g, m.seq);
+    else if (m.t === 'throw') this.onThrow?.(m.a, m.seq, m.g);
+    else if (m.t === 'resync') this.onResync?.(m.g, m.seq);
     else if (m.t === 'seat') this.onSeat?.(m.i, m.player);
     else if (m.t === 'end') this._ended();
   }
@@ -205,7 +223,9 @@ export class ClientSession extends Online {
   _out(m) {
     this.l.send(m);
   }
-  sendState() {}
+  sendThrow(a, seq) {
+    this._out({ t: 'throw', a, seq });
+  }
   close() {
     if (this.dead) return;
     this.dead = true;
@@ -215,4 +235,5 @@ export class ClientSession extends Online {
   }
 }
 
+const clone = (o) => JSON.parse(JSON.stringify(o));
 const clean = (s) => String(s || 'PLAYER').toUpperCase().slice(0, 10);

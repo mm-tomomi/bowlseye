@@ -30,10 +30,20 @@ export class Game {
     this.seq = 0;
     this.queue = [];
     this.remoteAim = null;
-    this.synced = null;
+    this.states = new Map(); // the host's match after each throw, by sequence number
     session.onAim = (a) => (this.remoteAim = a);
-    session.onThrow = (a) => this.queue.push(a);
-    session.onState = (state, seq) => (this.synced = { g: state, seq });
+    session.onThrow = (a, seq, state) => {
+      this.states.set(seq, state);
+      if (seq > this.seq) this.queue.push({ a, seq });
+    };
+    session.onResync = (state, seq) => {
+      this.g = state;
+      this.seq = seq;
+      this.queue = [];
+      this.states.clear();
+      audio.roll(0, null);
+      this.nextThrow(true);
+    };
     session.onSeat = (i, player) => {
       this.g.players[i] = player;
       if (i === this.g.turn && (this.state === 'watch' || this.state === 'aim')) this.takeControl();
@@ -67,8 +77,7 @@ export class Game {
   }
 
   nextThrow(cut = false) {
-    // the host's copy of the match wins if ours ever drifted
-    if (this.synced?.seq === this.seq) this.g = this.synced.g;
+    this.adopt();
     const g = this.g;
     this.sim = null;
     this.aim = this.aims[this.g.turn];
@@ -82,6 +91,32 @@ export class Game {
     this.takeControl();
     this.syncAim();
     if (cut) this.stage.cut();
+  }
+
+  // The host's copy of the match replaces ours after every throw.
+  adopt() {
+    const state = this.states.get(this.seq);
+    if (state) this.g = state;
+    for (const k of this.states.keys()) if (k <= this.seq) this.states.delete(k);
+  }
+
+  // Play the next throw that arrived from the room. Returns true if one started.
+  pump() {
+    const q = this.queue;
+    while (q.length && q[0].seq <= this.seq) q.shift();
+    if (!q.length) return false;
+    if (q.length > 1) {
+      // we fell behind (slow or hidden tab): jump to the latest throw without animating the rest
+      this.seq = q[q.length - 1].seq - 1;
+      q.splice(0, q.length - 1);
+      this.nextThrow(true);
+    }
+    const next = q.shift();
+    this.seq = next.seq - 1;
+    Object.assign(this.aim, next.a);
+    this.syncAim();
+    this.throwBall(false);
+    return true;
   }
 
   // Decide who drives this throw: this browser, the CPU, or another player.
@@ -108,7 +143,7 @@ export class Game {
 
   throwBall(send = true) {
     this.seq++;
-    if (send) this.session.sendThrow(this.aim);
+    if (send) this.session.sendThrow({ ...this.aim }, this.seq);
     this.input.enabled = false;
     this.input.drag = null;
     this.state = 'roll';
@@ -130,12 +165,12 @@ export class Game {
     this.hud.callout(res.hit.m ? hitLabel(res.hit) : MISS_TEXT[res.miss] || 'MISS', out.note, res.hit.m ? 'hit' : 'miss');
     this.hud.setScore(g, who);
     this.hud.setDarts(out.turnEnded ? THROWS_PER_TURN : g.dart, THROWS_PER_TURN);
-    this.session.sendState(g, this.seq);
   }
 
   update(dt) {
     if (this.paused) return;
     const st = this.stage;
+    if ((this.state === 'aim' || this.state === 'watch' || this.state === 'cpu') && this.pump()) return;
     if (this.state === 'aim') {
       this.input.update(dt);
       this.syncAim();
@@ -149,12 +184,6 @@ export class Game {
         this.throwBall();
       }
     } else if (this.state === 'watch') {
-      if (this.queue.length) {
-        Object.assign(this.aim, this.queue.shift());
-        this.syncAim();
-        this.throwBall(false);
-        return;
-      }
       if (this.remoteAim) {
         const k = 1 - Math.exp(-14 * dt);
         for (const key of ['x', 'z', 'angle', 'power', 'spin']) this.aim[key] += (this.remoteAim[key] - this.aim[key]) * k;
@@ -171,7 +200,8 @@ export class Game {
       else if (s.phase === 'ramp' || s.phase === 'flight') st.flightShot(s.x, s.y, s.z);
       else if (s.result.hit.m || s.result.miss === 'rim') st.boardShot(s.result.x, s.result.y);
       if (s.done) {
-        if (this.out.over) {
+        this.adopt();
+        if (this.g.over) {
           this.state = 'over';
           this.stage.world.setTargets([]);
           this.hud.show(false);
