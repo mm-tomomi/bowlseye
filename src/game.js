@@ -19,12 +19,24 @@ export class Game {
     input.onThrow = () => this.state === 'aim' && this.throwBall();
   }
 
-  begin(setup, session = new LocalSession()) {
+  // g is passed when joining a match the host already created
+  begin(setup, session = new LocalSession(), g = null) {
     this.setup = setup;
     this.session = session;
     this.env = { bumpers: setup.bumpers, ball: DEFAULT_BALL };
-    this.g = createGame(setup.modeId, setup.opts, setup.players);
+    this.g = g || createGame(setup.modeId, setup.opts, setup.players);
     this.aims = setup.players.map(freshAim);
+    this.seq = 0;
+    this.queue = [];
+    this.remoteAim = null;
+    this.synced = null;
+    session.onAim = (a) => (this.remoteAim = a);
+    session.onThrow = (a) => this.queue.push(a);
+    session.onState = (state, seq) => (this.synced = { g: state, seq });
+    session.onSeat = (i, player) => {
+      this.g.players[i] = player;
+      if (i === this.g.turn && (this.state === 'watch' || this.state === 'aim')) this.takeControl();
+    };
     this.stage.world.setBumpers(setup.bumpers);
     this.hud.show(true);
     this.paused = false;
@@ -45,26 +57,34 @@ export class Game {
   }
 
   nextThrow(cut = false) {
+    // the host's copy of the match wins if ours ever drifted
+    if (this.synced?.seq === this.seq) this.g = this.synced.g;
     const g = this.g;
     this.sim = null;
-    this.aim = this.aims[g.turn];
+    this.aim = this.aims[this.g.turn];
     this.stage.world.clearMark();
     this.stage.world.setTargets(modeOf(g).targets(g));
     this.stage.resetBallSpin();
     this.hud.setScore(g);
     this.hud.setDarts(g.dart, THROWS_PER_TURN);
-    const cpu = this.player.cpu;
-    this.state = cpu ? 'cpu' : 'aim';
     this.input.aim = this.aim;
-    this.input.enabled = !cpu;
     this.hud.aimVisible(true);
-    if (cpu) {
-      this.plan = cpuPlan(g, cpu, this.env);
+    this.takeControl();
+    this.syncAim();
+    if (cut) this.stage.cut();
+  }
+
+  // Decide who drives this throw: this browser, the CPU, or another player.
+  takeControl() {
+    const ctl = this.session.control(this.g.turn, this.player);
+    this.state = ctl === 'local' ? 'aim' : ctl === 'cpu' ? 'cpu' : 'watch';
+    this.input.enabled = ctl === 'local';
+    this.remoteAim = null;
+    if (ctl === 'cpu') {
+      this.plan = cpuPlan(this.g, this.player.cpu, this.env);
       this.from = { ...this.aim };
       this.cpuT = 0;
     }
-    this.syncAim();
-    if (cut) this.stage.cut();
   }
 
   syncAim() {
@@ -73,17 +93,18 @@ export class Game {
     this.stage.showGuide(true, a.x, a.z, a.angle, a.power);
     this.stage.aimShot(a.x, a.z, a.angle);
     this.hud.setAim(a);
-    this.session.sendAim(a);
+    if (this.state !== 'watch') this.session.sendAim(a);
   }
 
-  throwBall() {
+  throwBall(send = true) {
+    this.seq++;
+    if (send) this.session.sendThrow(this.aim);
     this.input.enabled = false;
     this.input.drag = null;
     this.state = 'roll';
     this.stage.showGuide(false);
     this.hud.aimVisible(false);
     this.sim = new Throw(this.aim, this.env);
-    this.session.sendThrow(this.aim);
     this.scored = false;
   }
 
@@ -98,7 +119,7 @@ export class Game {
     this.hud.callout(res.hit.m ? hitLabel(res.hit) : MISS_TEXT[res.miss] || 'MISS', out.note, res.hit.m ? 'hit' : 'miss');
     this.hud.setScore(g, who);
     this.hud.setDarts(out.turnEnded ? THROWS_PER_TURN : g.dart, THROWS_PER_TURN);
-    this.session.sendState(g);
+    this.session.sendState(g, this.seq);
   }
 
   update(dt) {
@@ -116,6 +137,18 @@ export class Game {
         Object.assign(this.aim, this.plan);
         this.throwBall();
       }
+    } else if (this.state === 'watch') {
+      if (this.queue.length) {
+        Object.assign(this.aim, this.queue.shift());
+        this.syncAim();
+        this.throwBall(false);
+        return;
+      }
+      if (this.remoteAim) {
+        const k = 1 - Math.exp(-14 * dt);
+        for (const key of ['x', 'z', 'angle', 'power', 'spin']) this.aim[key] += (this.remoteAim[key] - this.aim[key]) * k;
+      }
+      this.syncAim();
     } else if (this.state === 'roll') {
       const s = this.sim;
       s.advance(dt);
