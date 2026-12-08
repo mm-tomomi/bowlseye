@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { BOARD, RAMP, DEFAULT_BALL } from '../config.js';
-import { buildAlley } from './world.js';
+import { buildWorld } from './world.js';
 import { guideTexture } from './textures.js';
 import { skinTexture, skinSurface } from './skins.js';
 
@@ -28,7 +28,10 @@ export class Stage {
     this.wantPos = this.camPos.clone();
     this.wantLook = this.camLook.clone();
 
-    this.world = buildAlley(this.scene);
+    this.world = buildWorld(this.scene);
+    this.world.setCourse('alley');
+    this.tau = 0; // course clock, set by the game
+    this.gone = null;
 
     this.ball = new THREE.Mesh(
       new THREE.SphereGeometry(DEFAULT_BALL.radius, 40, 28),
@@ -161,7 +164,7 @@ export class Stage {
     }
     this.renderer.domElement.classList.toggle('tipsy', this.sway > 0.3);
     this.world.follow(this.ball.position);
-    this.world.update(dt, this.time);
+    this.world.update(dt, this.time, this.tau, this.gone);
     this.renderer.render(this.scene, this.camera);
   }
 }

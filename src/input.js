@@ -8,6 +8,7 @@ export class Input {
     this.enabled = false;
     this.aim = null;
     this.onThrow = null;
+    this.onAction = null; // Space while the ball is rolling
     this.drag = null;
     this.reverse = false; // MIRROR hazard: every control runs backwards
 
@@ -16,7 +17,7 @@ export class Input {
       this.keys.add(e.code);
       if (e.code === 'Space') {
         e.preventDefault();
-        if (this.enabled && !e.repeat) this.onThrow?.();
+        if (!e.repeat) (this.enabled ? this.onThrow : this.onAction)?.();
       }
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));

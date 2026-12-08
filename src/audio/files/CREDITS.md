@@ -14,6 +14,13 @@ Effects and ambience are trimmed, faded and level-matched cuts of recordings fro
 | `gutter.wav` | [Bowling.wav](https://freesound.org/people/13FPanska_Marval_Lukas/sounds/379322/) | 13FPanska_Marval_Lukas |
 | `launch.wav` | [Whoosh Short](https://freesound.org/people/FartCTO/sounds/789840/) | FartCTO |
 | `click.wav` | [Flashlight Switch Click](https://freesound.org/people/Ralph0o7/sounds/690300/) | Ralph0o7 |
+| `coin.wav` | [coin.wav](https://freesound.org/people/rigor789/sounds/341979/) | rigor789 |
+| `smash.wav` | [Squeaky Toy #4](https://freesound.org/people/Breviceps/sounds/483922/) (a smashed elf) | Breviceps |
+| `block.wav` | [Oof (original)](https://freesound.org/people/unfa/sounds/719053/) (an office worker in the way) | unfa |
+| `rock.wav` | [S020_Rock_Impact_Mono](https://freesound.org/people/P%C3%B3l/sounds/385938/) | Pól |
+| `ambience-winter.mp3` | [Cold Howling Wind/Breeze (Loopable)](https://freesound.org/people/The_Isot_is_Back/sounds/638434/) | The_Isot_is_Back |
+| `ambience-canyon.mp3` | [Looping Gentle Wind Ambience on an Open Desert Plain](https://freesound.org/people/dhallcomposer/sounds/697217/) | dhallcomposer |
+| `ambience-city.mp3` | [Ciudad de Mexico DF Colonia Roma Busy Street](https://freesound.org/people/visionear/sounds/723607/) | visionear |
 | `ambience.mp3` | [Bowling Alley Ambience](https://freesound.org/people/L.i.Z.e.L.l.E_+/sounds/707859/) | L.i.Z.e.L.l.E_+ |
 
 ## Music

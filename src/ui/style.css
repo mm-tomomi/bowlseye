@@ -1219,3 +1219,24 @@ input {
 #c.tipsy {
   filter: blur(1.6px) saturate(1.5) hue-rotate(-12deg);
 }
+
+/* ---- courses ---- */
+.picker.course {
+  gap: 12px;
+  margin-top: -10px;
+}
+.picker.course h3 {
+  font-family: var(--display);
+  font-weight: 400;
+  font-size: clamp(18px, 2.6vw, 26px);
+  line-height: 1;
+  min-width: 8.5em;
+  text-align: center;
+  color: var(--teal);
+  text-shadow: 0 3px 0 #1a1022;
+}
+.picker.course .arrow {
+  width: 38px;
+  height: 38px;
+  font-size: 16px;
+}
