@@ -5,6 +5,7 @@ const defaults = {
   profile: { name: 'PLAYER 1', coins: 0 },
   settings: { ambience: 0.6, sfx: 0.8, music: 0.35 },
   setup: null,
+  playlist: '',
 };
 
 function read() {

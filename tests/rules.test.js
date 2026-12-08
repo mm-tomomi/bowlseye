@@ -179,3 +179,15 @@ describe('baseball', () => {
     expect(g.winners).toEqual([0]);
   });
 });
+
+import { parseYouTube } from '../src/audio/youtube.js';
+describe('youtube links', () => {
+  it('reads videos, short links and playlists, and rejects other sites', () => {
+    expect(parseYouTube('https://www.youtube.com/watch?v=dQw4w9WgXcQ')).toEqual({ video: 'dQw4w9WgXcQ', list: null });
+    expect(parseYouTube('https://youtu.be/dQw4w9WgXcQ?t=3').video).toBe('dQw4w9WgXcQ');
+    expect(parseYouTube('https://music.youtube.com/playlist?list=PL123abc')).toEqual({ video: null, list: 'PL123abc' });
+    expect(parseYouTube('https://www.youtube.com/shorts/abcdef12345').video).toBe('abcdef12345');
+    expect(parseYouTube('https://example.com/watch?v=dQw4w9WgXcQ')).toBe(null);
+    expect(parseYouTube('nonsense')).toBe(null);
+  });
+});

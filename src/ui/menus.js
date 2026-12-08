@@ -2,6 +2,8 @@ import { MODE_LIST, MODES, defaultOptions } from '../core/rules/index.js';
 import { CPU_LEVELS } from '../cpu.js';
 import { store } from '../store.js';
 import { chipHTML } from './hud.js';
+import { audio } from '../audio/audio.js';
+import { jukebox } from '../audio/jukebox.js';
 
 const screen = document.querySelector('#screen');
 const COLORS = ['#ffd23f', '#ff3d7f', '#27e0c8', '#7b5cff', '#ff8a3d', '#4cd964'];
@@ -26,17 +28,55 @@ export function clearScreen() {
   screen.classList.remove('veil');
 }
 
-export function showTitle(onPlay, onOnline) {
+export function showSettings(onBack) {
+  const el = mount(
+    h(`<div class="panel slim">
+      ${[['ambience', 'AMBIENCE'], ['sfx', 'EFFECTS'], ['music', 'MUSIC']]
+        .map(([k, label]) => `<label class="vol"><span>${label}</span><input type="range" min="0" max="1" step="0.01" data-k="${k}" /></label>`)
+        .join('')}
+      <textarea class="links" rows="3" spellcheck="false" placeholder="YOUTUBE LINKS"></textarea>
+      <div class="row"><button class="arrow" data-toggle>▶</button><button class="arrow" data-next>⏭</button></div>
+      <button class="btn ghost" data-back>BACK</button>
+    </div>`),
+  );
+  el.querySelectorAll('input[type=range]').forEach((r) => {
+    r.value = audio.vol[r.dataset.k];
+    r.oninput = () => audio.setVolume(r.dataset.k, +r.value);
+    r.onchange = () => r.dataset.k === 'sfx' && audio.play('impact', 0.6);
+  });
+  const links = el.querySelector('.links');
+  const toggle = el.querySelector('[data-toggle]');
+  links.value = jukebox.links;
+  links.onchange = () => jukebox.setLinks(links.value);
+  const draw = () => (toggle.textContent = jukebox.playing ? '⏸' : '▶');
+  jukebox.onChange = draw;
+  jukebox.dock(true);
+  toggle.onclick = () => {
+    jukebox.setLinks(links.value);
+    jukebox.toggle();
+  };
+  el.querySelector('[data-next]').onclick = () => jukebox.next();
+  el.querySelector('[data-back]').onclick = () => {
+    jukebox.setLinks(links.value);
+    jukebox.onChange = null;
+    jukebox.dock(false);
+    onBack();
+  };
+  draw();
+}
+
+export function showTitle(onPlay, onOnline, onSettings) {
   const el = mount(
     h(`<div class="col">
       <div class="logo">B<i class="eye"></i>WLSEYE</div>
-      <div class="row"><button class="btn" data-play>PLAY</button><button class="btn alt" data-online>ONLINE</button></div>
+      <div class="row"><button class="btn" data-play>PLAY</button><button class="btn alt" data-online>ONLINE</button><button class="arrow gear" data-settings>⚙</button></div>
       ${KEYS}
     </div>`),
     false,
   );
   el.querySelector('[data-play]').onclick = onPlay;
   el.querySelector('[data-online]').onclick = onOnline;
+  el.querySelector('[data-settings]').onclick = onSettings;
 }
 
 // A fresh setup, remembering the last mode and options used on this browser.
