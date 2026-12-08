@@ -158,7 +158,7 @@ async function boot() {
 
   let last = performance.now();
   const frame = (now) => {
-    const dt = Math.min(0.05, (now - last) / 1000);
+    const dt = Math.min(0.25, (now - last) / 1000); // slow machines keep real time instead of playing in slow motion
     last = now;
     if (game.state !== 'idle') stage.showcase = null;
     else if (stage.showcase) stage.showcaseShot(dt, stage.showcase === 'side');

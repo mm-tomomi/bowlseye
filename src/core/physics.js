@@ -36,7 +36,7 @@ export class Throw {
   // Advance by real time; returns events raised during this call.
   advance(dt) {
     this.events.length = 0;
-    this._acc += Math.min(dt, 0.1);
+    this._acc += Math.min(dt, 0.25);
     while (this._acc >= DT && !this.done) {
       this.step();
       this._acc -= DT;
