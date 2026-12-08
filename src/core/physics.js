@@ -1,0 +1,297 @@
+import { G, LANE, RAMP, BOARD, PIT_FLOOR_Y, DEFAULT_BALL, DT } from '../config.js';
+import { hitAt, MISS } from './board.js';
+
+// Deterministic fixed-step throw simulation. No rendering, no randomness: the same
+// params always give the same result, so any client (or a server) can replay a throw.
+//
+// params: { x, z, angle, power (0..1), spin (-1..1) }
+// result: { hit, x, y, miss } where x/y are offsets from the board centre and
+//         miss is null | 'gutter' | 'dead' | 'short' | 'rim' | 'wide' | 'long'
+export class Throw {
+  constructor(params, { bumpers = false, ball = DEFAULT_BALL } = {}) {
+    this.ball = ball;
+    this.bumpers = bumpers;
+    const R = ball.radius;
+    const speed = ball.minSpeed + clamp01(params.power) * (ball.maxSpeed - ball.minSpeed);
+    this.x = params.x;
+    this.y = R;
+    this.z = params.z;
+    this.vx = Math.sin(params.angle) * speed;
+    this.vy = 0;
+    this.vz = -Math.cos(params.angle) * speed;
+    this.wx = (ball.rev * this.vz) / R;
+    this.wy = 0;
+    this.wz = (-ball.rev * this.vx) / R - (params.spin * ball.hook) / R;
+    this.phase = 'lane';
+    this.t = 0;
+    this.after = 0;
+    this.result = null;
+    this.cross = null; // where the ball crossed the board plane, if it did
+    this.done = false;
+    this.events = [];
+    this._acc = 0;
+  }
+
+  // Advance by real time; returns events raised during this call.
+  advance(dt) {
+    this.events.length = 0;
+    this._acc += Math.min(dt, 0.1);
+    while (this._acc >= DT && !this.done) {
+      this.step();
+      this._acc -= DT;
+    }
+    return this.events;
+  }
+
+  // Run until the throw is scored.
+  resolve() {
+    let guard = 240 * 30;
+    while (!this.result && guard-- > 0) this.step();
+    return this.result || this._finish(MISS, 'dead');
+  }
+
+  step() {
+    this.t += DT;
+    switch (this.phase) {
+      case 'lane':
+        return this._lane();
+      case 'gutter':
+        return this._gutter();
+      case 'ramp':
+        return this._ramp();
+      case 'flight':
+        return this._flight();
+      case 'after':
+        return this._after();
+    }
+  }
+
+  _finish(hit, miss, x = 0, y = 0) {
+    this.result = { hit, miss, x, y };
+    this.events.push({ type: 'result' });
+    return this.result;
+  }
+
+  _lane() {
+    const R = this.ball.radius;
+    const mu = this.z > -LANE.oilEnd ? LANE.muOil : LANE.muDry;
+    // velocity of the contact patch relative to the lane
+    const ux = this.vx + R * this.wz;
+    const uz = this.vz - R * this.wx;
+    const u = Math.hypot(ux, uz);
+    if (u > 0.03) {
+      const ax = (-mu * G * ux) / u;
+      const az = (-mu * G * uz) / u;
+      this.vx += ax * DT;
+      this.vz += az * DT;
+      this.wx += ((-2.5 * az) / R) * DT;
+      this.wz += ((2.5 * ax) / R) * DT;
+    } else {
+      const v = Math.hypot(this.vx, this.vz);
+      if (v > 1e-4) {
+        const k = Math.max(0, 1 - (0.06 * DT) / v);
+        this.vx *= k;
+        this.vz *= k;
+      }
+      this.wx = this.vz / R;
+      this.wz = -this.vx / R;
+    }
+    this.x += this.vx * DT;
+    this.z += this.vz * DT;
+
+    const half = LANE.width / 2;
+    if (this.z < 0) {
+      if (this.bumpers) {
+        const lim = half - R;
+        if (Math.abs(this.x) > lim) {
+          const side = Math.sign(this.x);
+          this.x = side * lim;
+          if (this.vx * side > 0) {
+            this.vx = -this.vx * LANE.bumperRestitution;
+            this.wz *= 0.5;
+            this.events.push({ type: 'bumper', side, z: this.z });
+          }
+        }
+      } else if (Math.abs(this.x) > half) {
+        this.phase = 'gutter';
+        this.side = Math.sign(this.x);
+        this.events.push({ type: 'gutter' });
+        return;
+      }
+    } else {
+      // approach: wide floor with a soft wall well outside the lane
+      const lim = half + LANE.gutterWidth + 0.6;
+      if (Math.abs(this.x) > lim) {
+        this.x = Math.sign(this.x) * lim;
+        this.vx *= -0.4;
+      }
+    }
+
+    if (this.z <= RAMP.startZ) {
+      this.phase = 'ramp';
+      this.events.push({ type: 'ramp' });
+      return;
+    }
+    if (Math.hypot(this.vx, this.vz) < 0.25 || this.vz > 0) {
+      this._finish(MISS, 'dead');
+      this.phase = 'after';
+      this.rest = true;
+    }
+  }
+
+  _gutter() {
+    const R = this.ball.radius;
+    const cx = this.side * (LANE.width / 2 + LANE.gutterWidth / 2);
+    this.x += (cx - this.x) * Math.min(1, 14 * DT);
+    this.y += (R - 0.075 - this.y) * Math.min(1, 14 * DT);
+    this.vx = 0;
+    this.vz *= 1 - 0.25 * DT;
+    this.z += this.vz * DT;
+    this.wx = this.vz / R;
+    this.wz = 0;
+    if (this.z < RAMP.startZ - 0.15 || Math.abs(this.vz) < 0.2) {
+      this._finish(MISS, 'gutter');
+      this.phase = 'after';
+      this.rest = true;
+    }
+  }
+
+  _ramp() {
+    const R = this.ball.radius;
+    const d = RAMP.startZ - this.z;
+    const phi = Math.asin(Math.min(1, Math.max(0, d / RAMP.radius)));
+    const h = RAMP.radius * (1 - Math.cos(phi));
+    if (this._e0 === undefined) this._e0 = this.vx * this.vx + this.vz * this.vz;
+    const v2 = this._e0 - 2 * G * h;
+    if (v2 < 0.2) {
+      this._finish(MISS, 'short');
+      this.phase = 'after';
+      this.rest = true;
+      return;
+    }
+    const v = Math.sqrt(v2);
+    const hv = Math.hypot(this.vx, this.vz) || 1;
+    const dirX = this.vx / hv;
+    const dirZ = this.vz / hv;
+    const c = Math.cos(phi);
+    this.vx = dirX * v * c;
+    this.vz = dirZ * v * c;
+    this.vy = v * Math.sin(phi);
+    this.x += this.vx * DT;
+    this.z += this.vz * DT;
+    const lim = LANE.width / 2 - R;
+    if (Math.abs(this.x) > lim) {
+      this.x = Math.sign(this.x) * lim;
+      this.vx *= -LANE.bumperRestitution;
+    }
+    this.y = R + h;
+    this.wx = (dirZ * v) / R;
+    this.wz = (-dirX * v) / R;
+    if (this.z <= RAMP.endZ) {
+      const s = Math.sin(RAMP.angle);
+      const cc = Math.cos(RAMP.angle);
+      const hv2 = Math.hypot(this.vx, this.vz) || 1;
+      this.vx = (this.vx / hv2) * v * cc + this.x * RAMP.spread;
+      this.vz = (this.vz / hv2) * v * cc;
+      this.vy = v * s;
+      this.phase = 'flight';
+      this.events.push({ type: 'launch' });
+    }
+  }
+
+  _flight() {
+    const R = this.ball.radius;
+    const pz = this.z;
+    const py = this.y;
+    const px = this.x;
+    this.vy -= G * DT;
+    this.x += this.vx * DT;
+    this.y += this.vy * DT;
+    this.z += this.vz * DT;
+
+    const plane = BOARD.z + R;
+    if (pz > plane && this.z <= plane) {
+      const k = (pz - plane) / (pz - this.z);
+      const cx = px + (this.x - px) * k;
+      const cy = py + (this.y - py) * k - BOARD.centerY;
+      this.cross = { x: cx, y: cy };
+      const r = Math.hypot(cx, cy);
+      if (r <= BOARD.rim) {
+        const hit = hitAt(cx, cy);
+        this.x = cx;
+        this.y = cy + BOARD.centerY;
+        this.z = plane;
+        this._finish(hit, hit.m ? null : 'rim', cx, cy);
+        this.events.push({ type: 'impact', scored: !!hit.m });
+        this.vx *= 0.15;
+        this.vz = 0.9;
+        this.vy = hit.m ? 0.6 : 1.5;
+        this.wx *= 0.2;
+        this.wz *= 0.2;
+        this.phase = 'after';
+        this.stick = hit.m ? 0.35 : 0;
+        return;
+      }
+    }
+    // back wall behind the board
+    const wall = BOARD.z - 0.3 + R;
+    if (this.z <= wall) {
+      const c = this.cross || { x: this.x, y: this.y - BOARD.centerY };
+      this._finish(MISS, Math.abs(c.x) > Math.abs(c.y) ? 'wide' : c.y > 0 ? 'long' : 'short', c.x, c.y);
+      this.events.push({ type: 'impact', scored: false });
+      this.z = wall;
+      this.vz = -this.vz * 0.3;
+      this.vx *= 0.5;
+      this.phase = 'after';
+      return;
+    }
+    if (this.y <= PIT_FLOOR_Y + R) {
+      this._finish(MISS, 'short', this.x, this.y - BOARD.centerY);
+      this.phase = 'after';
+    }
+  }
+
+  // Cosmetic only: the score is already settled.
+  _after() {
+    this.after += DT;
+    if (this.after > 1.7) {
+      this.done = true;
+      return;
+    }
+    if (this.rest) {
+      this.vx *= 0.9;
+      this.vz *= 0.9;
+      this.wx *= 0.9;
+      this.wz *= 0.9;
+      return;
+    }
+    if (this.stick > 0) {
+      this.stick -= DT;
+      return;
+    }
+    const R = this.ball.radius;
+    this.vy -= G * DT;
+    this.x += this.vx * DT;
+    this.y += this.vy * DT;
+    this.z += this.vz * DT;
+    const floor = PIT_FLOOR_Y + R;
+    if (this.y < floor) {
+      this.y = floor;
+      if (this.vy < -0.8) this.events.push({ type: 'bounce', speed: -this.vy });
+      this.vy = -this.vy * 0.32;
+      this.vx *= 0.7;
+      this.vz *= 0.7;
+      this.wx = this.vz / R;
+      this.wz = -this.vx / R;
+    }
+    const wall = BOARD.z - 0.3 + R;
+    if (this.z < wall) {
+      this.z = wall;
+      this.vz = Math.abs(this.vz) * 0.3;
+    }
+  }
+}
+
+function clamp01(v) {
+  return Math.min(1, Math.max(0, v));
+}

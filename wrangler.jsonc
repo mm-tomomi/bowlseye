@@ -1,0 +1,6 @@
+// Cloudflare: static assets only. Build with `npm run build`, deploy with `npx wrangler deploy`.
+{
+  "name": "bowlseye",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./dist" }
+}

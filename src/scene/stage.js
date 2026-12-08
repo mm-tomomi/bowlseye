@@ -1,0 +1,126 @@
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { BOARD, RAMP, DEFAULT_BALL } from '../config.js';
+import { buildAlley } from './world.js';
+import { ballTexture, guideTexture } from './textures.js';
+
+const v = new THREE.Vector3();
+const q = new THREE.Quaternion();
+
+export class Stage {
+  constructor(canvas) {
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' }));
+    r.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    r.shadowMap.enabled = true;
+    r.shadowMap.type = THREE.PCFSoftShadowMap;
+    r.toneMapping = THREE.ACESFilmicToneMapping;
+    r.toneMappingExposure = 1.05;
+
+    this.scene = new THREE.Scene();
+    const pmrem = new THREE.PMREMGenerator(r);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.5;
+
+    this.camera = new THREE.PerspectiveCamera(52, 1, 0.1, 120);
+    this.camPos = new THREE.Vector3(0, 1.5, 5);
+    this.camLook = new THREE.Vector3(0, 0.5, -8);
+    this.wantPos = this.camPos.clone();
+    this.wantLook = this.camLook.clone();
+
+    this.world = buildAlley(this.scene);
+
+    this.ball = new THREE.Mesh(
+      new THREE.SphereGeometry(DEFAULT_BALL.radius, 40, 28),
+      new THREE.MeshStandardMaterial({ map: ballTexture(), roughness: 0.16, envMapIntensity: 0.9 }),
+    );
+    this.ball.castShadow = true;
+    this.scene.add(this.ball);
+
+    const gt = guideTexture();
+    this.guide = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.16, 3.4),
+      new THREE.MeshBasicMaterial({ map: gt, color: 0xffe27a, transparent: true, depthWrite: false }),
+    );
+    this.guide.geometry.rotateX(-Math.PI / 2);
+    this.guide.geometry.translate(0, 0, -1.95);
+    this.guide.position.y = 0.012;
+    this.scene.add(this.guide);
+
+    this.time = 0;
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+  }
+
+  resize() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    // keep the lane framed on tall/narrow windows
+    this.camera.fov = w / h < 1.2 ? 66 : 52;
+    this.camera.updateProjectionMatrix();
+  }
+
+  setBall(x, y, z) {
+    this.ball.position.set(x, y, z);
+  }
+
+  resetBallSpin() {
+    this.ball.quaternion.set(0, 0, 0, 1);
+    this.ball.rotateX(-0.9);
+  }
+
+  spinBall(wx, wy, wz, dt) {
+    const w = Math.hypot(wx, wy, wz);
+    if (w < 1e-4) return;
+    q.setFromAxisAngle(v.set(wx / w, wy / w, wz / w), w * dt);
+    this.ball.quaternion.premultiply(q);
+  }
+
+  showGuide(on, x = 0, z = 0, angle = 0, power = 0.5) {
+    this.guide.visible = on;
+    if (!on) return;
+    this.guide.position.x = x;
+    this.guide.position.z = z;
+    this.guide.rotation.y = -angle;
+    this.guide.scale.z = 0.55 + power * 0.9;
+  }
+
+  // --- camera shots ---
+  aimShot(x, z, angle) {
+    this.wantPos.set(x * 0.85 - Math.sin(angle) * 3.4, 1.7, z + 4.2);
+    this.wantLook.set(x + Math.sin(angle) * 9, 0.35, z - 9);
+  }
+  rollShot(x, y, z) {
+    this.wantPos.set(x * 0.7, 1.15 + y * 0.4, z + 3.1);
+    this.wantLook.set(x * 0.8, 0.9, Math.max(z - 9, BOARD.z));
+  }
+  flightShot(x, y, z) {
+    this.wantPos.set(x * 0.35, 1.7 + y * 0.25, Math.min(z + 4.4, RAMP.endZ + 3.2));
+    this.wantLook.set(x * 0.5, BOARD.centerY * 0.75 + y * 0.25, BOARD.z);
+  }
+  boardShot(x = 0, y = 0) {
+    this.wantPos.set(x * 0.3, BOARD.centerY + 0.1 + y * 0.15, BOARD.z + 7.2);
+    this.wantLook.set(x * 0.4, BOARD.centerY + 0.35 + y * 0.25, BOARD.z);
+  }
+  menuShot(t) {
+    this.wantPos.set(Math.sin(t * 0.12) * 1.7, 1.9 + Math.sin(t * 0.09) * 0.25, 5.2);
+    this.wantLook.set(0, 1.2, -14);
+  }
+  cut() {
+    this.camPos.copy(this.wantPos);
+    this.camLook.copy(this.wantLook);
+  }
+
+  render(dt, ease = 5) {
+    this.time += dt;
+    const k = 1 - Math.exp(-ease * dt);
+    this.camPos.lerp(this.wantPos, k);
+    this.camLook.lerp(this.wantLook, k);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camLook);
+    this.world.follow(this.ball.position);
+    this.world.update(dt, this.time);
+    this.renderer.render(this.scene, this.camera);
+  }
+}
