@@ -1,17 +1,14 @@
 import * as THREE from 'three';
 import { LANE, RAMP, BOARD, PIT_FLOOR_Y } from '../config.js';
 import * as T from './textures.js';
-
-const PITCH = 3.1; // lane centre to lane centre
-const WALL_X = PITCH * 2.5 + 0.2;
-const BACK_Z = BOARD.z - 0.3;
-const CEIL_Y = 5.4;
+import { buildActors } from './actors.js';
+import { THEMES, PITCH, CEIL_Y } from './themes.js';
 
 const std = (o) => new THREE.MeshStandardMaterial(o);
 
-// Builds the default bowling alley. Themed lanes will swap this module out later;
-// the physics only cares about the constants in config.js.
-export function buildAlley(scene) {
+// Builds the lane that is played on (lane, gutters, ramp, board, bumpers) and swaps the
+// surroundings between themes (scene/themes.js). The physics only cares about config.js.
+export function buildWorld(scene) {
   const root = new THREE.Group();
   scene.add(root);
   scene.background = new THREE.Color(0x0a0d18);
@@ -23,7 +20,6 @@ export function buildAlley(scene) {
     divider: std({ color: 0x2b2f3a, roughness: 0.5, metalness: 0.3 }),
     ramp: std({ color: 0xff7a1a, roughness: 0.3, envMapIntensity: 0.5 }),
     rampSide: std({ color: 0xf2f2f2, roughness: 0.35 }),
-    pit: std({ color: 0x0c0f18, roughness: 0.95 }),
     board: std({ map: T.boardTexture(), roughness: 0.9, envMapIntensity: 0.15 }),
     boardBack: std({ color: 0x18181d, roughness: 0.5, metalness: 0.4 }),
     chrome: std({ color: 0xd9dde4, roughness: 0.18, metalness: 0.9 }),
@@ -83,11 +79,7 @@ export function buildAlley(scene) {
   unit.add(board);
 
   root.add(unit);
-  for (const k of [-2, -1, 1, 2]) {
-    const n = unit.clone();
-    n.position.x = k * PITCH;
-    root.add(n);
-  }
+  const spare = unit.clone(); // themes that want neighbouring lanes clone this
 
   // ---- things only the played lane has ----
   const bumpers = new THREE.Group();
@@ -139,100 +131,9 @@ export function buildAlley(scene) {
   mark.visible = false;
   board.add(mark);
 
-  // ---- room ----
-  const width = WALL_X * 2;
-  const approach = new THREE.Mesh(
-    new THREE.PlaneGeometry(width, LANE.approach),
-    std({ map: T.woodTexture(30, 56), roughness: 0.3, envMapIntensity: 0.45 }),
-  );
-  approach.material.map.repeat.set(width / 1.6, 1);
-  approach.rotation.x = -Math.PI / 2;
-  approach.position.z = LANE.approach / 2;
-  approach.receiveShadow = true;
-  root.add(approach);
-
-  const carpet = new THREE.Mesh(new THREE.PlaneGeometry(width, 9), std({ map: T.carpetTexture(), roughness: 0.95 }));
-  carpet.material.map.repeat.set(width / 2.4, 9 / 2.4);
-  carpet.rotation.x = -Math.PI / 2;
-  carpet.position.z = LANE.approach + 4.5;
-  root.add(carpet);
-
-  const pit = new THREE.Mesh(new THREE.PlaneGeometry(width, RAMP.startZ - BACK_Z), mat.pit);
-  pit.rotation.x = -Math.PI / 2;
-  pit.position.set(0, PIT_FLOOR_Y, (RAMP.startZ + BACK_Z) / 2);
-  root.add(pit);
-
-  const wallMat = std({ map: T.wallTexture(), roughness: 0.85 });
-  const backWall = new THREE.Mesh(new THREE.PlaneGeometry(width, CEIL_Y - PIT_FLOOR_Y), wallMat);
-  backWall.position.set(0, (CEIL_Y + PIT_FLOOR_Y) / 2, BACK_Z);
-  root.add(backWall);
-  const sideMat = wallMat.clone();
-  sideMat.map = wallMat.map.clone();
-  sideMat.map.repeat.set(4, 1);
-  const depth = LANE.approach + 9 - BACK_Z;
-  for (const s of [-1, 1]) {
-    const w = new THREE.Mesh(new THREE.PlaneGeometry(depth, CEIL_Y - PIT_FLOOR_Y), sideMat);
-    w.rotation.y = -s * (Math.PI / 2);
-    w.position.set(s * WALL_X, (CEIL_Y + PIT_FLOOR_Y) / 2, BACK_Z + depth / 2);
-    root.add(w);
-  }
-  const ceil = new THREE.Mesh(new THREE.PlaneGeometry(width, depth), std({ color: 0x0b0d14, roughness: 1 }));
-  ceil.rotation.x = Math.PI / 2;
-  ceil.position.set(0, CEIL_Y, BACK_Z + depth / 2);
-  root.add(ceil);
-
-  const panelGeo = new THREE.BoxGeometry(1.2, 0.05, 0.5);
-  const panelMat = new THREE.MeshBasicMaterial({ color: 0xfff1d6 });
-  const panels = new THREE.InstancedMesh(panelGeo, panelMat, 5 * 7);
-  const m4 = new THREE.Matrix4();
-  let pi = 0;
-  for (let k = -2; k <= 2; k++)
-    for (let j = 0; j < 7; j++) {
-      m4.setPosition(k * PITCH, CEIL_Y - 0.03, 3 - j * 3.6);
-      panels.setMatrixAt(pi++, m4);
-    }
-  root.add(panels);
-
-  const sign = new THREE.Mesh(
-    new THREE.PlaneGeometry(4.6, 1.15),
-    new THREE.MeshBasicMaterial({ map: T.signTexture('BOWLSEYE'), transparent: true, fog: false }),
-  );
-  sign.position.set(0, 4.55, BACK_Z + 0.05);
-  root.add(sign);
-
-  // ball returns between the lanes
-  const hoodMat = std({ color: 0xff3d7f, roughness: 0.35 });
-  const ballCols = [0xffd23f, 0x27e0c8, 0x7b5cff, 0xff8a3d, 0x4cd964, 0xff3d7f];
-  for (const k of [-1.5, -0.5, 0.5, 1.5]) {
-    const g = new THREE.Group();
-    const hood = new THREE.Mesh(new THREE.SphereGeometry(0.3, 20, 14, 0, Math.PI * 2, 0, Math.PI / 2), hoodMat);
-    hood.scale.set(1, 1.1, 1.5);
-    hood.position.set(0, 0.12, 0.9);
-    g.add(hood);
-    const base = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.24, 2.2), mat.divider);
-    base.position.set(0, 0.12, 1.9);
-    g.add(base);
-    for (let i = 0; i < 4; i++) {
-      const b = new THREE.Mesh(
-        new THREE.SphereGeometry(0.108, 20, 14),
-        std({ color: ballCols[(i + Math.round(k * 2 + 3)) % 6], roughness: 0.2 }),
-      );
-      b.position.set(0, 0.33, 1.45 + i * 0.25);
-      g.add(b);
-    }
-    for (const s of [-1, 1]) {
-      const r = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 1.3, 6), mat.chrome);
-      r.rotation.x = Math.PI / 2;
-      r.position.set(s * 0.09, 0.25, 1.9);
-      g.add(r);
-    }
-    g.position.set(k * PITCH, 0, 2.0);
-    g.traverse((o) => (o.castShadow = true));
-    root.add(g);
-  }
-
-  // ---- lights ----
-  scene.add(new THREE.HemisphereLight(0xfff0dc, 0x1a1c2c, 1.0));
+  // ---- lights shared by every theme; the theme sets their colours ----
+  const hemi = new THREE.HemisphereLight(0xfff0dc, 0x1a1c2c, 1.0);
+  scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xfff4e2, 1.5);
   sun.castShadow = true;
   sun.shadow.mapSize.set(1024, 1024);
@@ -247,17 +148,60 @@ export function buildAlley(scene) {
   spot.position.set(0, CEIL_Y - 0.2, BOARD.z + 6.5);
   spot.target.position.set(0, BOARD.centerY, BOARD.z);
   scene.add(spot, spot.target);
-  const p1 = new THREE.PointLight(0xff3d7f, 90, 18, 1.8);
-  p1.position.set(-5, 3, BOARD.z + 2.5);
-  const p2 = new THREE.PointLight(0x27e0c8, 90, 18, 1.8);
-  p2.position.set(5, 3, BOARD.z + 2.5);
-  scene.add(p1, p2);
+
+  const actors = buildActors(scene);
+  const laneMaps = { alley: mat.lane.map };
+  let theme = null;
+  let themeId = null;
+  let sunOff = [1.2, 9, 2.5];
 
   let pulse = 0;
   let markT = 0;
   let shake = 0;
   return {
     board,
+    actors,
+    get course() {
+      return themeId;
+    },
+    // swap the surroundings; id is a key of THEMES
+    setCourse(id) {
+      if (!THEMES[id]) id = 'alley';
+      if (id === themeId) return;
+      themeId = id;
+      if (theme) {
+        root.remove(theme.group);
+        theme.group.traverse((o) => {
+          if (o.userData.shared) return;
+          o.geometry?.dispose();
+          for (const m of [].concat(o.material || [])) {
+            for (const k of ['map', 'emissiveMap']) m[k]?.dispose();
+            m.dispose();
+          }
+        });
+      }
+      theme = THEMES[id]({ spare, mat });
+      root.add(theme.group);
+      const L = theme.look;
+      scene.background = new THREE.Color(L.bg);
+      scene.fog = new THREE.Fog(L.fog[0], L.fog[1], L.fog[2]);
+      scene.environmentIntensity = L.env ?? 0.5;
+      hemi.color.set(L.hemi[0]);
+      hemi.groundColor.set(L.hemi[1]);
+      hemi.intensity = L.hemi[2];
+      sun.color.set(L.sun[0]);
+      sun.intensity = L.sun[1];
+      sunOff = L.sunFrom || [1.2, 9, 2.5];
+      spot.intensity = L.spot ?? 26;
+      if (L.laneMap && !laneMaps[id]) laneMaps[id] = L.laneMap();
+      mat.lane.map = laneMaps[id] || laneMaps.alley;
+      mat.lane.color.set(L.lane ?? 0xffffff);
+      mat.lane.roughness = L.laneRough ?? 0.22;
+      mat.lane.needsUpdate = true;
+      mat.divider.color.set(L.divider ?? 0x2b2f3a);
+      mat.divider.metalness = L.divider ? 0 : 0.3;
+      mat.divider.roughness = L.divider ? 0.9 : 0.5;
+    },
     setBumpers(on) {
       bumpers.visible = on;
     },
@@ -277,11 +221,13 @@ export function buildAlley(scene) {
     },
     // keep the shadow frustum glued to the ball
     follow(p) {
-      sun.position.set(p.x + 1.2, 9, p.z + 2.5);
+      sun.position.set(p.x + sunOff[0], sunOff[1], p.z + sunOff[2]);
       sun.target.position.set(p.x, 0, p.z);
     },
-    update(dt, t) {
+    update(dt, t, tau = 0, gone = null) {
       pulse += dt;
+      theme?.update?.(dt, t);
+      actors.update(dt, t, tau, gone);
       hlMat.opacity = 0.7 + Math.sin(pulse * 4.2) * 0.3;
       bulbs.forEach((m, i) => m.color.setHex((Math.floor(t * 3) + i) % 3 === 0 ? 0xfff6c8 : 0xb0780e));
       if (markT > 0) {

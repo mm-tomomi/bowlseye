@@ -1,16 +1,27 @@
 import { G, LANE, RAMP, BOARD, PIT_FLOOR_Y, DEFAULT_BALL, DT } from '../config.js';
 import { hitAt, MISS } from './board.js';
+import { obstacleAt, activeCount, JUMP_CLEAR } from './course.js';
+
+const JUMP_V = 4.3; // hop: apex ~0.94 m, ~0.88 s in the air
 
 // Deterministic fixed-step throw simulation. No rendering, no randomness: the same
 // params always give the same result, so any client (or a server) can replay a throw.
 //
-// params: { x, z, angle, power (0..1), spin (-1..1) }
+// params: { x, z, angle, power (0..1), spin (-1..1), t (course clock at release) }
+// env:    { bumpers, ball, course (core/course.js, with .coin and .glow for this throw), mods }
+//         mods: { density, ghost, jumps } from powerups and hazards
 // result: { hit, x, y, miss } where x/y are offsets from the board centre and
 //         miss is null | 'gutter' | 'dead' | 'short' | 'rim' | 'wide' | 'long'
 export class Throw {
-  constructor(params, { bumpers = false, ball = DEFAULT_BALL } = {}) {
+  constructor(params, { bumpers = false, ball = DEFAULT_BALL, course = null, mods = {} } = {}) {
     this.ball = ball;
     this.bumpers = bumpers;
+    this.course = course;
+    this.mods = mods;
+    this.t0 = params.t || 0;
+    this.gone = new Set(); // obstacles this ball has already knocked out of the way
+    this.jumps = []; // sim times of hops still to come
+    this.jumped = 0;
     const R = ball.radius;
     const speed = ball.minSpeed + clamp01(params.power) * (ball.maxSpeed - ball.minSpeed);
     this.x = params.x;
@@ -79,7 +90,20 @@ export class Throw {
     const ux = this.vx + R * this.wz;
     const uz = this.vz - R * this.wx;
     const u = Math.hypot(ux, uz);
-    if (u > 0.03) {
+    if (this.jumps.length && this.t >= this.jumps[0]) {
+      this.jumps.shift();
+      this._hop();
+    }
+    if (this.y > R || this.vy > 0) {
+      // mid-hop: no grip on the lane
+      this.vy -= G * DT;
+      this.y += this.vy * DT;
+      if (this.y <= R) {
+        this.y = R;
+        this.events.push({ type: 'bounce', speed: -this.vy });
+        this.vy = 0;
+      }
+    } else if (u > 0.03) {
       const ax = (-mu * G * ux) / u;
       const az = (-mu * G * uz) / u;
       this.vx += ax * DT;
@@ -110,6 +134,7 @@ export class Throw {
             this.vx = -this.vx * LANE.bumperRestitution;
             this.wz *= 0.5;
             this.events.push({ type: 'bumper', side, z: this.z });
+            this._glow(side);
           }
         }
       } else if (Math.abs(this.x) > half) {
@@ -127,8 +152,12 @@ export class Throw {
       }
     }
 
+    if (this.course && this.z < 0) this._course();
+
     if (this.z <= RAMP.startZ) {
       this.phase = 'ramp';
+      this.y = R;
+      this.vy = 0;
       this.events.push({ type: 'ramp' });
       return;
     }
@@ -248,6 +277,79 @@ export class Throw {
     if (this.y <= PIT_FLOOR_Y + R) {
       this._finish(MISS, 'short', this.x, this.y - BOARD.centerY);
       this.phase = 'after';
+    }
+  }
+
+  // ---- course: coin, glow spot, obstacles, hops ----
+
+  // Ask for a hop at sim time `at` (now, if omitted). Returns the time it will happen, or null.
+  jump(at = this.t) {
+    if (this.phase !== 'lane' || this.result) return null;
+    if (this.jumped + this.jumps.length >= (this.mods.jumps || 0)) return null;
+    this.jumps.push(Math.max(at, this.t));
+    this.jumps.sort((a, b) => a - b);
+    return at;
+  }
+
+  _hop() {
+    const R = this.ball.radius;
+    if (this.phase !== 'lane' || this.y > R || this.z > 0) return;
+    // never leave the ground if the landing would be on the ramp
+    if (this.z + this.vz * ((2 * JUMP_V) / G) < RAMP.startZ + 0.4) return;
+    this.vy = JUMP_V;
+    this.jumped++;
+    this.events.push({ type: 'hop' });
+  }
+
+  _glow(side) {
+    const gl = this.course?.glow;
+    if (!gl || this.gotGlow || gl.side !== side || Math.abs(this.z - gl.z) > gl.len / 2) return;
+    this.gotGlow = true;
+    this.events.push({ type: 'glow' });
+  }
+
+  _course() {
+    const c = this.course;
+    const R = this.ball.radius;
+    if (c.coin && !this.gotCoin && Math.hypot(this.x - c.coin.x, this.z - c.coin.z) < R + 0.17) {
+      this.gotCoin = true;
+      this.events.push({ type: 'coin' });
+    }
+    if (this.mods.ghost || this.y - R > JUMP_CLEAR) return;
+    const n = activeCount(c, this.mods.density);
+    for (let i = 0; i < n; i++) {
+      const o = c.obstacles[i];
+      const dz = this.z - o.z;
+      if (Math.abs(dz) > R + o.r || this.gone.has(i)) continue;
+      const s = obstacleAt(o, this.t0 + this.t, c.seed);
+      if (!s.solid) continue;
+      const dx = this.x - s.x;
+      const d = Math.hypot(dx, dz);
+      if (d > R + o.r) continue;
+      if (o.kind === 'elf') {
+        // smashed: the ball barely notices
+        this.gone.add(i);
+        this.vx *= 0.94;
+        this.vz *= 0.94;
+        this.events.push({ type: 'smash', i, kind: o.kind, x: s.x, z: o.z });
+        continue;
+      }
+      const nx = d > 1e-6 ? dx / d : 0;
+      const nz = d > 1e-6 ? dz / d : 1;
+      this.x = s.x + nx * (R + o.r);
+      this.z = o.z + nz * (R + o.r);
+      const vn = this.vx * nx + this.vz * nz;
+      if (vn < 0) {
+        this.vx -= 1.35 * vn * nx;
+        this.vz -= 1.35 * vn * nz;
+        this.wx *= 0.4;
+        this.wz *= 0.4;
+        if (o.kind !== 'rock') this.gone.add(i); // people and pins go flying; rocks stay put
+        const key = o.kind === 'rock' ? i + ':' + s.cycle : i;
+        if (this.lastBlock !== key) this.events.push({ type: 'block', i, kind: o.kind, x: s.x, z: o.z, speed: -vn });
+        this.lastBlock = key;
+        this.blocked = true;
+      }
     }
   }
 

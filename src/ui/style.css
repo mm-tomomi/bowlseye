@@ -745,3 +745,70 @@ input {
 #jukebox:not(:has(iframe)) {
   display: none;
 }
+
+/* ---- courses ---- */
+.picker.course {
+  gap: 12px;
+  margin-top: -10px;
+}
+.picker.course h3 {
+  font-family: var(--display);
+  font-weight: 400;
+  font-size: clamp(18px, 2.6vw, 26px);
+  line-height: 1;
+  min-width: 8.5em;
+  text-align: center;
+  color: var(--teal);
+  text-shadow: 0 3px 0 #1a1022;
+}
+.picker.course .arrow {
+  width: 38px;
+  height: 38px;
+  font-size: 16px;
+}
+#bonus {
+  position: absolute;
+  left: 50%;
+  top: 40%;
+  opacity: 0;
+  font-family: var(--display);
+  font-size: clamp(32px, 4.5vw, 60px);
+  line-height: 1;
+  color: var(--gold);
+  -webkit-text-stroke: 3px #1a1022;
+  paint-order: stroke fill;
+  text-shadow: 0 6px 0 #1a1022;
+  white-space: nowrap;
+  pointer-events: none;
+}
+#bonus::after {
+  content: '';
+  display: inline-block;
+  width: 0.62em;
+  height: 0.62em;
+  margin-left: 0.18em;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fff3b0, #ffc933 55%, #c98a00);
+  box-shadow: 0 0 0 3px #1a1022, 0 5px 0 #1a1022;
+}
+#bonus.neg {
+  color: #ff5a6a;
+}
+#bonus.go {
+  animation: coinpop 1.3s cubic-bezier(0.2, 1.4, 0.4, 1) forwards;
+}
+@keyframes coinpop {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 0) scale(0.4);
+  }
+  15%,
+  70% {
+    opacity: 1;
+    transform: translate(-50%, -20px) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -70px) scale(0.9);
+  }
+}

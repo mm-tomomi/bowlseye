@@ -7,6 +7,7 @@ import { Input } from './input.js';
 import { Hud } from './ui/hud.js';
 import { HostSession, ClientSession, LocalSession } from './net/session.js';
 import { audio } from './audio/audio.js';
+import { store } from './store.js';
 import { showSettings, showTitle, showSetup, showOnline, showOver, showPause, showNotice, newSetup, clearScreen } from './ui/menus.js';
 
 async function boot() {
@@ -18,6 +19,13 @@ async function boot() {
   const hud = new Hud();
   const input = new Input(canvas);
   const game = new Game(stage, hud, input);
+  // coins picked up on the lane go to whoever is playing that seat on this browser
+  game.onBonus = ({ amount, mine }) => {
+    if (!mine) return;
+    const p = store.get('profile');
+    store.set('profile', { ...p, coins: Math.max(0, (p.coins || 0) + amount) });
+  };
+  const onCourse = (id) => game.state === 'idle' && game.preview(id);
   let session = null; // the online room we are in, if any
   let menuOpen = false;
 
@@ -50,7 +58,7 @@ async function boot() {
       play(setup, new LocalSession());
       game.onOver = (g) => showOver(g, [['MENU', title], ['AGAIN', () => start(setup), true]]);
     };
-    showSetup({ s, onStart: start, onBack: title });
+    showSetup({ s, onCourse, onStart: start, onBack: title });
   };
 
   // ---- online ----
@@ -84,7 +92,7 @@ async function boot() {
         };
         s.onLobby = (lobby) => {
           idle();
-          showSetup({ s: lobby, role: 'client', code: s.code, me: s.me, onBack: leave });
+          showSetup({ s: lobby, role: 'client', code: s.code, me: s.me, onCourse, onBack: leave });
         };
         s.onStart = (setup, g) => {
           play(setup, s, g);
@@ -104,6 +112,7 @@ async function boot() {
         code: s.code,
         me: s.me,
         onChange: () => s._all({ t: 'lobby', lobby: s.lobby }),
+        onCourse,
         onBack: leave,
         onStart: start,
       });
@@ -149,7 +158,10 @@ async function boot() {
   const frame = (now) => {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
-    if (game.state === 'idle') stage.menuShot(stage.time);
+    if (game.state === 'idle') {
+      stage.menuShot(stage.time);
+      stage.tau += dt;
+    }
     game.update(dt);
     stage.render(dt, game.state === 'idle' ? 1.5 : game.state === 'roll' ? 6 : 5);
     requestAnimationFrame(frame);

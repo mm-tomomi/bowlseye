@@ -25,10 +25,12 @@ export class Hud {
     this.power = $('#power i');
     this.spin = $('#spin i');
     this.darts = $('#darts');
+    this.coins = $('#bonus');
   }
   show(on) {
     this.el.hidden = !on;
     if (!on) this.call.classList.remove('go');
+    if (!on) this.coins.classList.remove('go');
   }
   // `active` lets the chip stay lit on the thrower while their result is on screen
   setScore(g, active = g.turn) {
@@ -47,6 +49,14 @@ export class Hud {
   }
   aimVisible(on) {
     this.aim.classList.toggle('off', !on);
+  }
+  // coins won or lost on the lane
+  bonus(amount) {
+    const b = this.coins;
+    b.textContent = (amount > 0 ? '+' : '−') + Math.abs(amount);
+    b.className = amount > 0 ? '' : 'neg';
+    void b.offsetWidth;
+    b.classList.add('go');
   }
   callout(text, note, kind) {
     const c = this.call;

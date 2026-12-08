@@ -13,6 +13,7 @@ class Audio {
   constructor() {
     this.vol = { ...store.get('settings') };
     this.samples = {};
+    this.amb = 'ambience'; // which ambience loop should be playing
     this.track = urlFor('music') ? TRACK : '';
     this.onMusicVolume = null;
     const wake = () => this.start();
@@ -29,7 +30,7 @@ class Audio {
       g.gain.value = this.vol[k];
       g.connect(ctx.destination);
     }
-    for (const name of ['roll', 'impact', 'rim', 'bumper', 'gutter', 'launch', 'thud', 'click', 'ambience']) this._load(name);
+    for (const name of ['roll', 'impact', 'rim', 'bumper', 'gutter', 'launch', 'thud', 'click', 'coin', 'smash', 'block', 'rock']) this._load(name);
     this._roll();
     this._ambience();
     this._music();
@@ -55,14 +56,22 @@ class Audio {
 
   async _load(name) {
     const url = urlFor(name);
-    if (!url) return;
+    if (!url || this.samples[name]) return;
     try {
       const buf = await (await fetch(url)).arrayBuffer();
       this.samples[name] = await this.ctx.decodeAudioData(buf);
-      if (name === 'ambience' || name === 'roll') this._loop(name);
+      if (name === 'roll') this._loop(name);
     } catch {
       /* keep the synthesized version */
     }
+  }
+
+  // Each course has its own background loop: files/ambience-<course>.*, else the alley's.
+  setAmbience(course) {
+    const name = urlFor('ambience-' + course) ? 'ambience-' + course : 'ambience';
+    if (name === this.amb) return;
+    this.amb = name;
+    if (this.ctx) this._ambience();
   }
 
   // swap a synthesized loop for the recording once it has decoded
@@ -80,8 +89,17 @@ class Audio {
       this.rollSrc = src;
       src.connect(this.rollGain);
     } else {
-      if (name === 'ambience') this.ambStop?.();
-      src.connect(this.bus[name]);
+      // crossfade from whatever ambience was playing
+      const t = this.ctx.currentTime;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(1, t + 0.8);
+      src.connect(g).connect(this.bus.ambience);
+      this.ambStop?.();
+      this.ambStop = () => {
+        g.gain.setTargetAtTime(0, this.ctx.currentTime, 0.25);
+        src.stop(this.ctx.currentTime + 1.5);
+      };
     }
     src.start();
   }
@@ -139,9 +157,14 @@ class Audio {
     this.rollSrc.start();
   }
 
-  _ambience() {
-    if (urlFor('ambience')) return;
-    this.ambStop = synth.ambience(this.ctx, this.bus.ambience);
+  async _ambience() {
+    const name = this.amb;
+    if (!urlFor(name)) {
+      this.ambStop ||= synth.ambience(this.ctx, this.bus.ambience);
+      return;
+    }
+    await this._load(name);
+    if (this.amb === name && this.samples[name]) this._loop(name);
   }
 }
 

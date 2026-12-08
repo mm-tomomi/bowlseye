@@ -5,6 +5,7 @@ import { openRoom, joinRoom } from './transport.js';
 //   control(seat)  who drives a seat from this browser: 'local' | 'cpu' | 'remote'
 //   sendAim(aim)   the active player's live aim, so everyone else's camera sits behind their ball
 //   sendThrow(aim) the final throw; physics is deterministic, so every client replays it
+//   sendJump(at)   a hop during the roll, by sim time, replayed the same way
 //   sendState(g)   the host's copy of the match, which clients adopt after each throw
 //
 // The host's browser is the authority for an online room and must stay open.
@@ -23,6 +24,7 @@ export class LocalSession {
   }
   sendAim() {}
   sendThrow() {}
+  sendJump() {}
   sendState() {}
   close() {}
 }
@@ -30,7 +32,7 @@ export class LocalSession {
 class Online {
   constructor() {
     this.online = true;
-    this.onAim = this.onThrow = this.onState = this.onSeat = null; // set by the game
+    this.onAim = this.onThrow = this.onState = this.onSeat = this.onJump = null; // set by the game
     this.onLobby = this.onStart = this.onEnd = null; // set by the menus
     this._aimAt = 0;
   }
@@ -46,6 +48,10 @@ class Online {
   }
   sendThrow(a) {
     this._out({ t: 'throw', a });
+  }
+  // a hop during the roll, at sim time `at`
+  sendJump(at) {
+    this._out({ t: 'jump', at });
   }
 }
 
@@ -86,11 +92,12 @@ export class HostSession extends Online {
       peer.l.send({ t: 'welcome', you: peer.id, code: this.code });
       this.pushLobby();
     } else if (m.t === 'bye') this._drop(peer);
-    else if ((m.t === 'aim' || m.t === 'throw') && this.game) {
+    else if ((m.t === 'aim' || m.t === 'throw' || m.t === 'jump') && this.game) {
       const g = this.game.g;
       if (g.over || g.players[g.turn].owner !== peer.id) return;
       this._all(m, peer.id);
       if (m.t === 'aim') this.onAim?.(m.a);
+      else if (m.t === 'jump') this.onJump?.(m.at);
       else this.onThrow?.(m.a);
     }
   }
@@ -191,6 +198,7 @@ export class ClientSession extends Online {
     } else if (m.t === 'start') this.onStart?.(m.setup, m.g);
     else if (m.t === 'aim') this.onAim?.(m.a);
     else if (m.t === 'throw') this.onThrow?.(m.a);
+    else if (m.t === 'jump') this.onJump?.(m.at);
     else if (m.t === 'state') this.onState?.(m.g, m.seq);
     else if (m.t === 'seat') this.onSeat?.(m.i, m.player);
     else if (m.t === 'end') this._ended();

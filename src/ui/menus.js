@@ -1,5 +1,6 @@
 import { MODE_LIST, MODES, defaultOptions } from '../core/rules/index.js';
 import { CPU_LEVELS } from '../cpu.js';
+import { COURSES, COURSE_LIST } from '../core/course.js';
 import { store } from '../store.js';
 import { chipHTML } from './hud.js';
 import { audio } from '../audio/audio.js';
@@ -88,6 +89,7 @@ export function newSetup(online) {
     modeId: saved?.modeId || 'x01',
     opts: saved?.opts || {},
     bumpers: saved?.bumpers || false,
+    course: COURSES[saved?.course] ? saved.course : 'alley',
     players: online ? [me] : saved?.players || [me, { name: 'CPU', cpu: 'medium' }],
   };
 }
@@ -135,7 +137,7 @@ export function showOnline({ code = '', error = '', onHost, onJoin, onBack }) {
 
 // One panel for local setup and for the online lobby.
 //   role: 'local' | 'host' | 'client'; s is edited in place and onChange fires after every edit.
-export function showSetup({ s, role = 'local', code, me, onChange, onStart, onBack }) {
+export function showSetup({ s, role = 'local', code, me, onChange, onCourse, onStart, onBack }) {
   const edit = role !== 'client';
   const optsFor = {};
   MODE_LIST.forEach((m) => (optsFor[m.id] = { ...defaultOptions(m), ...(m.id === s.modeId ? s.opts : {}) }));
@@ -148,6 +150,7 @@ export function showSetup({ s, role = 'local', code, me, onChange, onStart, onBa
     h(`<div class="panel${edit ? '' : ' ro'}">
       ${code ? `<div class="room"><b>${code}</b><button class="pill" data-copy>COPY LINK</button></div>` : ''}
       <div class="picker"><button class="arrow" data-d="-1">◀</button><h2></h2><button class="arrow" data-d="1">▶</button></div>
+      <div class="picker course"><button class="arrow" data-c="-1">◀</button><h3></h3><button class="arrow" data-c="1">▶</button></div>
       <div class="row opts"></div>
       <div class="seats"></div>
       <div class="row"><button class="pill" data-bump>BUMPERS</button></div>
@@ -225,8 +228,22 @@ export function showSetup({ s, role = 'local', code, me, onChange, onStart, onBa
     }
   };
   const drawBump = () => bump.classList.toggle('on', s.bumpers);
+  const drawCourse = () => {
+    if (!COURSES[s.course]) s.course = 'alley';
+    el.querySelector('h3').textContent = COURSES[s.course].name;
+    onCourse?.(s.course);
+  };
+  el.querySelectorAll('.arrow[data-c]').forEach(
+    (a) =>
+      (a.onclick = () => {
+        const i = COURSE_LIST.indexOf(s.course);
+        s.course = COURSE_LIST[(i + +a.dataset.c + COURSE_LIST.length) % COURSE_LIST.length];
+        drawCourse();
+        changed();
+      }),
+  );
 
-  el.querySelectorAll('.arrow').forEach(
+  el.querySelectorAll('.arrow[data-d]').forEach(
     (a) =>
       (a.onclick = () => {
         const i = MODE_LIST.findIndex((m) => m.id === s.modeId);
@@ -261,7 +278,8 @@ export function showSetup({ s, role = 'local', code, me, onChange, onStart, onBa
       s.players.forEach((p, i) => (p.name = p.name.trim() || 'PLAYER ' + (i + 1)));
       while (s.players.length < (mode.minPlayers || 1)) s.players.push({ name: 'CPU', cpu: 'medium', owner: role === 'local' ? undefined : null });
       s.opts = optsFor[s.modeId];
-      store.set('setup', role === 'local' ? s : { ...store.get('setup'), modeId: s.modeId, opts: s.opts, bumpers: s.bumpers });
+      s.seed = Math.floor(Math.random() * 2 ** 31); // every browser lays the course out from this
+      store.set('setup', role === 'local' ? s : { ...store.get('setup'), modeId: s.modeId, opts: s.opts, bumpers: s.bumpers, course: s.course });
       const mine = s.players.find((p) => (role === 'local' ? !p.cpu : p.owner === me));
       if (mine) store.set('profile', { ...store.get('profile'), name: mine.name });
       onStart(JSON.parse(JSON.stringify(s)));
@@ -269,6 +287,7 @@ export function showSetup({ s, role = 'local', code, me, onChange, onStart, onBa
   drawMode();
   drawSeats();
   drawBump();
+  drawCourse();
 }
 
 // buttons: [[label, handler, primary?], ...]
