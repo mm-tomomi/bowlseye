@@ -26,39 +26,91 @@ export function clearScreen() {
   screen.classList.remove('veil');
 }
 
-export function showTitle(onPlay) {
+export function showTitle(onPlay, onOnline) {
   const el = mount(
     h(`<div class="col">
       <div class="logo">B<i class="eye"></i>WLSEYE</div>
-      <button class="btn">PLAY</button>
+      <div class="row"><button class="btn" data-play>PLAY</button><button class="btn alt" data-online>ONLINE</button></div>
       ${KEYS}
     </div>`),
     false,
   );
-  el.querySelector('.btn').onclick = onPlay;
+  el.querySelector('[data-play]').onclick = onPlay;
+  el.querySelector('[data-online]').onclick = onOnline;
 }
 
-export function showSetup(onStart, onBack) {
+// A fresh setup, remembering the last mode and options used on this browser.
+export function newSetup(online) {
   const saved = store.get('setup');
-  const s = saved || {
-    modeId: 'x01',
-    opts: {},
-    bumpers: false,
-    players: [
-      { name: store.get('profile').name, cpu: null },
-      { name: 'CPU', cpu: 'medium' },
-    ],
+  const me = { name: store.get('profile').name, cpu: null, owner: online ? 'p0' : undefined };
+  return {
+    modeId: saved?.modeId || 'x01',
+    opts: saved?.opts || {},
+    bumpers: saved?.bumpers || false,
+    players: online ? [me] : saved?.players || [me, { name: 'CPU', cpu: 'medium' }],
   };
+}
+
+export function showOnline({ code = '', error = '', onHost, onJoin, onBack }) {
+  const el = mount(
+    h(`<div class="panel slim">
+      <input class="name" maxlength="10" spellcheck="false" />
+      <button class="btn" data-host>HOST</button>
+      <div class="row join"><input class="code" maxlength="4" spellcheck="false" placeholder="CODE" /><button class="btn alt" data-join>JOIN</button></div>
+      <div class="err"></div>
+      <button class="btn ghost" data-back>BACK</button>
+    </div>`),
+  );
+  const name = el.querySelector('.name');
+  const codeIn = el.querySelector('.code');
+  const err = el.querySelector('.err');
+  name.value = store.get('profile').name;
+  codeIn.value = code;
+  err.textContent = error;
+  const who = () => {
+    const n = name.value.trim().toUpperCase() || 'PLAYER';
+    store.set('profile', { ...store.get('profile'), name: n });
+    return n;
+  };
+  const busy = () => {
+    err.textContent = '';
+    el.classList.add('busy');
+  };
+  codeIn.oninput = () => (codeIn.value = codeIn.value.toUpperCase().replace(/[^A-Z]/g, ''));
+  el.querySelector('[data-host]').onclick = () => {
+    busy();
+    onHost(who());
+  };
+  const join = () => {
+    if (codeIn.value.length !== 4) return codeIn.focus();
+    busy();
+    onJoin(codeIn.value, who());
+  };
+  el.querySelector('[data-join]').onclick = join;
+  codeIn.onkeydown = (e) => e.key === 'Enter' && join();
+  el.querySelector('[data-back]').onclick = onBack;
+  if (code) codeIn.focus();
+}
+
+// One panel for local setup and for the online lobby.
+//   role: 'local' | 'host' | 'client'; s is edited in place and onChange fires after every edit.
+export function showSetup({ s, role = 'local', code, me, onChange, onStart, onBack }) {
+  const edit = role !== 'client';
   const optsFor = {};
   MODE_LIST.forEach((m) => (optsFor[m.id] = { ...defaultOptions(m), ...(m.id === s.modeId ? s.opts : {}) }));
+  const changed = () => {
+    s.opts = optsFor[s.modeId];
+    onChange?.();
+  };
 
   const el = mount(
-    h(`<div class="panel">
+    h(`<div class="panel${edit ? '' : ' ro'}">
+      ${code ? `<div class="room"><b>${code}</b><button class="pill" data-copy>COPY LINK</button></div>` : ''}
       <div class="picker"><button class="arrow" data-d="-1">◀</button><h2></h2><button class="arrow" data-d="1">▶</button></div>
       <div class="row opts"></div>
       <div class="seats"></div>
       <div class="row"><button class="pill" data-bump>BUMPERS</button></div>
-      <div class="row"><button class="btn ghost" data-back>BACK</button><button class="btn" data-go>START</button></div>
+      <div class="row"><button class="btn ghost" data-back>${role === 'local' ? 'BACK' : 'LEAVE'}</button>${edit ? '<button class="btn" data-go>START</button>' : ''}</div>
     </div>`),
   );
   const title = el.querySelector('h2');
@@ -72,57 +124,61 @@ export function showSetup(onStart, onBack) {
     title.textContent = m.name;
     opts.replaceChildren();
     for (const def of m.options) {
-      if (def.toggle) {
-        const b = h(`<button class="pill${o[def.key] ? ' on' : ''}">${def.label.toUpperCase()}</button>`);
+      const add = (label, on, set) => {
+        const b = h(`<button class="pill${on ? ' on' : ''}">${label}</button>`);
         b.onclick = () => {
-          o[def.key] = !o[def.key];
+          set();
           drawMode();
+          changed();
         };
         opts.append(b);
-      } else
-        for (const c of def.choices) {
-          const b = h(`<button class="pill${o[def.key] === c ? ' on' : ''}">${c}</button>`);
-          b.onclick = () => {
-            o[def.key] = c;
-            drawMode();
-          };
-          opts.append(b);
-        }
+      };
+      if (def.toggle) add(def.label.toUpperCase(), o[def.key], () => (o[def.key] = !o[def.key]));
+      else for (const c of def.choices) add(c, o[def.key] === c, () => (o[def.key] = c));
     }
   };
   const drawSeats = () => {
     seats.replaceChildren();
     s.players.forEach((p, i) => {
+      const mine = role === 'local' || (role === 'host' && (p.owner === me || p.cpu));
+      const human = role === 'local' ? !p.cpu : p.owner === me;
       const lv = p.cpu ? 'CPU ' + '●'.repeat(CPU_LEVELS.indexOf(p.cpu) + 1) + '○'.repeat(2 - CPU_LEVELS.indexOf(p.cpu)) : '';
-      const seat = h(`<div class="seat" style="--c:${COLORS[i]}">
-        <button class="face">${p.cpu ? '🤖' : '🎳'}</button>
-        <input maxlength="10" spellcheck="false" />
+      const seat = h(`<div class="seat${p.owner && p.owner === me ? ' me' : ''}" style="--c:${COLORS[i]}">
+        <button class="face"${mine ? '' : ' disabled'}>${p.cpu ? '🤖' : '🎳'}</button>
+        <input maxlength="10" spellcheck="false"${mine && (human || role === 'local') ? '' : ' readonly'} />
         <div class="lv">${lv}</div>
-        ${s.players.length > 1 ? '<button class="x">✕</button>' : ''}
+        ${mine && s.players.length > 1 && !(role === 'host' && p.owner === me) ? '<button class="x">✕</button>' : ''}
       </div>`);
       const inp = seat.querySelector('input');
       inp.value = p.name;
-      inp.oninput = () => (p.name = inp.value.toUpperCase());
+      inp.oninput = () => {
+        p.name = inp.value.toUpperCase();
+        onChange?.();
+      };
       seat.querySelector('.face').onclick = () => {
-        const order = [null, ...CPU_LEVELS];
+        // local seats cycle human -> cpu levels; online CPU seats cycle levels only
+        const order = role === 'local' ? [null, ...CPU_LEVELS] : p.cpu ? CPU_LEVELS : [null];
         p.cpu = order[(order.indexOf(p.cpu) + 1) % order.length];
         if (p.cpu && /^PLAYER \d$|^$/.test(p.name)) p.name = 'CPU';
         if (!p.cpu && p.name === 'CPU') p.name = 'PLAYER ' + (i + 1);
         drawSeats();
+        changed();
       };
       const x = seat.querySelector('.x');
       if (x)
         x.onclick = () => {
           s.players.splice(i, 1);
           drawSeats();
+          changed();
         };
       seats.append(seat);
     });
-    if (s.players.length < 6) {
+    if (edit && s.players.length < 6) {
       const add = h(`<button class="seat add">+</button>`);
       add.onclick = () => {
-        s.players.push({ name: 'PLAYER ' + (s.players.length + 1), cpu: null });
+        s.players.push(role === 'local' ? { name: 'PLAYER ' + (s.players.length + 1), cpu: null } : { name: 'CPU', cpu: 'medium', owner: null });
         drawSeats();
+        changed();
       };
       seats.append(add);
     }
@@ -135,54 +191,74 @@ export function showSetup(onStart, onBack) {
         const i = MODE_LIST.findIndex((m) => m.id === s.modeId);
         s.modeId = MODE_LIST[(i + +a.dataset.d + MODE_LIST.length) % MODE_LIST.length].id;
         drawMode();
+        changed();
       }),
   );
   bump.onclick = () => {
     s.bumpers = !s.bumpers;
     drawBump();
+    changed();
   };
+  const copy = el.querySelector('[data-copy]');
+  if (copy)
+    copy.onclick = () => {
+      const url = new URL(location.href);
+      url.searchParams.set('join', code);
+      navigator.clipboard?.writeText(url.href);
+      copy.textContent = 'COPIED';
+      copy.classList.add('on');
+      setTimeout(() => {
+        copy.textContent = 'COPY LINK';
+        copy.classList.remove('on');
+      }, 1400);
+    };
   el.querySelector('[data-back]').onclick = onBack;
-  el.querySelector('[data-go]').onclick = () => {
-    const mode = MODES[s.modeId];
-    s.players.forEach((p, i) => (p.name = p.name.trim() || 'PLAYER ' + (i + 1)));
-    if (s.players.length < (mode.minPlayers || 1)) {
-      s.players.push({ name: 'CPU', cpu: 'medium' });
-      drawSeats();
-    }
-    s.opts = optsFor[s.modeId];
-    store.set('setup', s);
-    const me = s.players.find((p) => !p.cpu);
-    if (me) store.set('profile', { ...store.get('profile'), name: me.name });
-    onStart(JSON.parse(JSON.stringify(s)));
-  };
+  const go = el.querySelector('[data-go]');
+  if (go)
+    go.onclick = () => {
+      const mode = MODES[s.modeId];
+      s.players.forEach((p, i) => (p.name = p.name.trim() || 'PLAYER ' + (i + 1)));
+      while (s.players.length < (mode.minPlayers || 1)) s.players.push({ name: 'CPU', cpu: 'medium', owner: role === 'local' ? undefined : null });
+      s.opts = optsFor[s.modeId];
+      store.set('setup', role === 'local' ? s : { ...store.get('setup'), modeId: s.modeId, opts: s.opts, bumpers: s.bumpers });
+      const mine = s.players.find((p) => (role === 'local' ? !p.cpu : p.owner === me));
+      if (mine) store.set('profile', { ...store.get('profile'), name: mine.name });
+      onStart(JSON.parse(JSON.stringify(s)));
+    };
   drawMode();
   drawSeats();
   drawBump();
 }
 
-export function showOver(g, onAgain, onMenu) {
+// buttons: [[label, handler, primary?], ...]
+export function showOver(g, buttons) {
   const names = g.winners.map((i) => g.players[i].name);
   const head = names.length === 1 ? `${names[0]} WINS` : names.length === g.players.length ? 'DRAW' : names.join(' & ');
   const el = mount(
     h(`<div class="col">
       <div class="big"></div>
-      <div class="final">${g.players.map((_, i) => chipHTML(g, i, g.winners.includes(i)).replace('chip on', 'chip on win')).join('')}</div>
-      <div class="row"><button class="btn ghost" data-menu>MENU</button><button class="btn" data-again>AGAIN</button></div>
+      <div class="final">${g.players.map((_, i) => chipHTML(g, i, g.winners.includes(i))).join('')}</div>
+      <div class="row"></div>
     </div>`),
   );
   el.querySelector('.big').textContent = head;
-  el.querySelector('[data-again]').onclick = onAgain;
-  el.querySelector('[data-menu]').onclick = onMenu;
+  addButtons(el.querySelector('.row'), buttons);
 }
 
-export function showPause(onResume, onQuit) {
-  const el = mount(
-    h(`<div class="col">
-      <div class="big">PAUSED</div>
-      <div class="row"><button class="btn ghost" data-quit>QUIT</button><button class="btn" data-resume>RESUME</button></div>
-      ${KEYS}
-    </div>`),
-  );
-  el.querySelector('[data-resume]').onclick = onResume;
-  el.querySelector('[data-quit]').onclick = onQuit;
+export function showPause(buttons, title = 'PAUSED') {
+  const el = mount(h(`<div class="col"><div class="big">${title}</div><div class="row"></div>${KEYS}</div>`));
+  addButtons(el.querySelector('.row'), buttons);
+}
+
+export function showNotice(text, onOk) {
+  const el = mount(h(`<div class="col"><div class="big">${text}</div><div class="row"></div></div>`));
+  addButtons(el.querySelector('.row'), [['OK', onOk, true]]);
+}
+
+function addButtons(row, buttons) {
+  for (const [label, fn, primary] of buttons) {
+    const b = h(`<button class="btn${primary ? '' : ' ghost'}">${label}</button>`);
+    b.onclick = fn;
+    row.append(b);
+  }
 }
