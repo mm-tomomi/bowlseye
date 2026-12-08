@@ -4,6 +4,7 @@ import { createGame, applyThrow, modeOf, THROWS_PER_TURN } from './core/match.js
 import { hitLabel } from './core/board.js';
 import { cpuPlan } from './cpu.js';
 import { LocalSession } from './net/session.js';
+import { audio } from './audio/audio.js';
 
 const MISS_TEXT = { gutter: 'GUTTER', dead: 'DEAD BALL', short: 'SHORT', rim: 'OFF THE RIM', wide: 'WIDE', long: 'LONG' };
 const freshAim = () => ({ x: 0, z: 1.4, angle: 0, power: 0.42, spin: 0 });
@@ -43,7 +44,16 @@ export class Game {
     this.nextThrow(true);
   }
 
+  sound(e, s) {
+    if (e.type === 'bumper') audio.play('bumper', Math.abs(s.vx) / 1.5 + 0.3);
+    else if (e.type === 'gutter') audio.play('gutter');
+    else if (e.type === 'launch') audio.play('launch', Math.hypot(s.vx, s.vy, s.vz) / 12);
+    else if (e.type === 'impact') audio.play(e.scored ? 'impact' : 'rim');
+    else if (e.type === 'bounce') audio.play('thud', e.speed / 6);
+  }
+
   stop() {
+    audio.roll(0, null);
     this.state = 'idle';
     this.input.enabled = false;
     this.hud.show(false);
@@ -105,6 +115,7 @@ export class Game {
     this.stage.showGuide(false);
     this.hud.aimVisible(false);
     this.sim = new Throw(this.aim, this.env);
+    audio.play('thud', 0.35);
     this.scored = false;
   }
 
@@ -151,7 +162,8 @@ export class Game {
       this.syncAim();
     } else if (this.state === 'roll') {
       const s = this.sim;
-      s.advance(dt);
+      for (const e of s.advance(dt)) this.sound(e, s);
+      audio.roll(Math.hypot(s.vx, s.vz), s.result ? null : s.phase === 'flight' ? null : s.phase);
       st.setBall(s.x, s.y, s.z);
       st.spinBall(s.wx, s.wy, s.wz, dt);
       if (s.result && !this.scored) this.score();

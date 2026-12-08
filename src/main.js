@@ -6,7 +6,8 @@ import { Game } from './game.js';
 import { Input } from './input.js';
 import { Hud } from './ui/hud.js';
 import { HostSession, ClientSession, LocalSession } from './net/session.js';
-import { showTitle, showSetup, showOnline, showOver, showPause, showNotice, newSetup, clearScreen } from './ui/menus.js';
+import { audio } from './audio/audio.js';
+import { showSettings, showTitle, showSetup, showOnline, showOver, showPause, showNotice, newSetup, clearScreen } from './ui/menus.js';
 
 async function boot() {
   // board numbers and the neon sign are drawn to canvas, so the font must be ready first
@@ -34,7 +35,7 @@ async function boot() {
   };
   const title = () => {
     idle();
-    showTitle(local, () => online());
+    showTitle(local, () => online(), () => showSettings(title));
   };
   const play = (setup, s, g) => {
     menuOpen = false;
@@ -131,8 +132,13 @@ async function boot() {
     menuOpen = true;
     // an online match keeps running behind the menu
     game.paused = !session;
-    showPause([[session ? 'LEAVE' : 'QUIT', session ? leave : title], ['RESUME', close, true]], session ? session.code : 'PAUSED');
+    audio.roll(0, null);
+    const menu = () =>
+      showPause([[session ? 'LEAVE' : 'QUIT', session ? leave : title], ['SOUND', () => showSettings(menu)], ['RESUME', close, true]], session ? session.code : 'PAUSED');
+    menu();
   });
+
+  document.addEventListener('click', (e) => e.target.closest('button') && audio.play('click'));
 
   title();
   stage.cut();
