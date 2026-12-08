@@ -15,7 +15,8 @@ function gauss() {
 export function cpuPlan(g, level, env) {
   const want = modeOf(g).aim(g);
   const p = targetPoint(want.n, want.ring);
-  const s = SPREAD[level] ?? SPREAD.medium;
+  // hazards rattle the CPU too
+  const s = (SPREAD[level] ?? SPREAD.medium) * (env.mods?.drunk ? 2 : 1) * (env.mods?.reversed ? 1.6 : 1);
   const target = { x: p.x + gauss() * s, y: p.y + gauss() * s };
   const base = {
     x: standFor(target) + (Math.random() - 0.5) * 0.1,

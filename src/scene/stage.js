@@ -2,7 +2,8 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { BOARD, RAMP, DEFAULT_BALL } from '../config.js';
 import { buildWorld } from './world.js';
-import { ballTexture, guideTexture } from './textures.js';
+import { guideTexture } from './textures.js';
+import { skinTexture, skinSurface } from './skins.js';
 
 const v = new THREE.Vector3();
 const q = new THREE.Quaternion();
@@ -34,10 +35,14 @@ export class Stage {
 
     this.ball = new THREE.Mesh(
       new THREE.SphereGeometry(DEFAULT_BALL.radius, 40, 28),
-      new THREE.MeshStandardMaterial({ map: ballTexture(), roughness: 0.16, envMapIntensity: 0.9 }),
+      new THREE.MeshStandardMaterial(),
     );
     this.ball.castShadow = true;
     this.scene.add(this.ball);
+    this.skin = '';
+    this.setSkin({ id: 'house', design: '' });
+    this.drunk = false; // camera sways while a tipsy player is up
+    this.sway = 0;
 
     const gt = guideTexture();
     this.guide = new THREE.Mesh(
@@ -62,6 +67,26 @@ export class Stage {
     // keep the lane framed on tall/narrow windows
     this.camera.fov = w / h < 1.2 ? 66 : 52;
     this.camera.updateProjectionMatrix();
+  }
+
+  // ball = { id, design }
+  setSkin(ball) {
+    const key = ball.id + ':' + (ball.design || '');
+    if (key === this.skin) return;
+    this.skin = key;
+    const m = this.ball.material;
+    m.map?.dispose();
+    Object.assign(m, skinSurface(ball.id), { map: skinTexture(ball) });
+    m.needsUpdate = true;
+  }
+
+  // GHOST powerup
+  setGhost(on) {
+    const m = this.ball.material;
+    if (m.transparent === on) return;
+    m.transparent = on;
+    m.opacity = on ? 0.45 : 1;
+    m.needsUpdate = true;
   }
 
   setBall(x, y, z) {
@@ -110,6 +135,13 @@ export class Stage {
     this.wantPos.set(Math.sin(t * 0.12) * 1.7, 1.9 + Math.sin(t * 0.09) * 0.25, 5.2);
     this.wantLook.set(0, 1.2, -14);
   }
+  // Close on the ball for the shop. `side` shifts the ball left to make room for a panel.
+  showcaseShot(dt, side = false) {
+    const b = this.ball.position;
+    this.ball.rotateOnWorldAxis(v.set(0, 1, 0), dt * 0.7);
+    this.wantPos.set(b.x + (side ? 0.22 : 0), b.y + 0.5, b.z + 0.9);
+    this.wantLook.set(b.x + (side ? 0.22 : 0), b.y - (side ? 0.02 : 0.12), b.z);
+  }
   cut() {
     this.camPos.copy(this.wantPos);
     this.camLook.copy(this.wantLook);
@@ -122,6 +154,15 @@ export class Stage {
     this.camLook.lerp(this.wantLook, k);
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
+    this.sway += ((this.drunk ? 1 : 0) - this.sway) * Math.min(1, dt * 3);
+    if (this.sway > 0.01) {
+      const t = this.time;
+      this.camera.position.x += Math.sin(t * 1.3) * 0.22 * this.sway;
+      this.camera.position.y += Math.sin(t * 2.1) * 0.08 * this.sway;
+      this.camera.rotateZ(Math.sin(t * 0.9) * 0.09 * this.sway);
+      this.camera.rotateY(Math.sin(t * 1.7) * 0.035 * this.sway);
+    }
+    this.renderer.domElement.classList.toggle('tipsy', this.sway > 0.3);
     this.world.follow(this.ball.position);
     this.world.update(dt, this.time, this.tau, this.gone);
     this.renderer.render(this.scene, this.camera);

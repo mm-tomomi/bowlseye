@@ -7,8 +7,9 @@ import { Input } from './input.js';
 import { Hud } from './ui/hud.js';
 import { HostSession, ClientSession, LocalSession } from './net/session.js';
 import { audio } from './audio/audio.js';
-import { store } from './store.js';
 import { showSettings, showTitle, showSetup, showOnline, showOver, showPause, showNotice, newSetup, clearScreen } from './ui/menus.js';
+import { showShop } from './ui/shop.js';
+import { profile, dressSeats } from './profile.js';
 
 async function boot() {
   // board numbers and the neon sign are drawn to canvas, so the font must be ready first
@@ -19,12 +20,6 @@ async function boot() {
   const hud = new Hud();
   const input = new Input(canvas);
   const game = new Game(stage, hud, input);
-  // coins picked up on the lane go to whoever is playing that seat on this browser
-  game.onBonus = ({ amount, mine }) => {
-    if (!mine) return;
-    const p = store.get('profile');
-    store.set('profile', { ...p, coins: Math.max(0, (p.coins || 0) + amount) });
-  };
   const onCourse = (id) => game.state === 'idle' && game.preview(id);
   let session = null; // the online room we are in, if any
   let menuOpen = false;
@@ -33,6 +28,8 @@ async function boot() {
     game.stop();
     stage.showGuide(false);
     stage.setBall(0, 0.1085, 1.6);
+    stage.setSkin(profile.myBall());
+    stage.showcase = null;
     menuOpen = false;
   };
   const leave = () => {
@@ -43,7 +40,7 @@ async function boot() {
   };
   const title = () => {
     idle();
-    showTitle(local, () => online(), () => showSettings(title));
+    showTitle(local, () => online(), () => showSettings(title), () => showShop(stage, title));
   };
   const play = (setup, s, g) => {
     menuOpen = false;
@@ -55,8 +52,9 @@ async function boot() {
   const local = () => {
     const s = newSetup(false);
     const start = (setup) => {
+      dressSeats(setup.players, () => true);
       play(setup, new LocalSession());
-      game.onOver = (g) => showOver(g, [['MENU', title], ['AGAIN', () => start(setup), true]]);
+      game.onOver = (g) => showOver(g, [['MENU', title], ['AGAIN', () => start(setup), true]], game.earned);
     };
     showSetup({ s, onCourse, onStart: start, onBack: title });
   };
@@ -79,7 +77,7 @@ async function boot() {
       },
       onJoin: async (c, name) => {
         try {
-          session = await ClientSession.create(c, name);
+          session = await ClientSession.create(c, name, profile.myBall());
         } catch (e) {
           return online(c, ['FULL', 'PLAYING'].includes(e.message) ? e.message : 'NO ROOM');
         }
@@ -96,7 +94,7 @@ async function boot() {
         };
         s.onStart = (setup, g) => {
           play(setup, s, g);
-          game.onOver = (over) => showOver(over, [['LEAVE', leave]]);
+          game.onOver = (over) => showOver(over, [['LEAVE', leave]], game.earned);
         };
         if (s.lobby) s.onLobby(s.lobby);
       },
@@ -119,13 +117,18 @@ async function boot() {
     };
     const start = (setup) => {
       s.onLobby = null; // nobody can join mid-match
+      dressSeats(setup.players, (p) => p.owner === s.me);
       play(setup, s);
       s.started(game, setup);
       game.onOver = (g) =>
-        showOver(g, [
-          ['LOBBY', () => { s.onLobby = draw; s.toLobby(); }],
-          ['AGAIN', () => start(JSON.parse(JSON.stringify({ ...setup, players: g.players }))), true],
-        ]);
+        showOver(
+          g,
+          [
+            ['LOBBY', () => { s.onLobby = draw; s.toLobby(); }],
+            ['AGAIN', () => start(JSON.parse(JSON.stringify({ ...setup, players: g.players }))), true],
+          ],
+          game.earned,
+        );
     };
     s.onLobby = draw;
     draw();
@@ -148,6 +151,7 @@ async function boot() {
   });
 
   document.addEventListener('click', (e) => e.target.closest('button') && audio.play('click'));
+  profile.onTrophy = (t) => hud.gain(`${t.icon} ${t.name} +${t.coins}`, 'trophy');
 
   title();
   stage.cut();
@@ -156,14 +160,16 @@ async function boot() {
 
   let last = performance.now();
   const frame = (now) => {
-    const dt = Math.min(0.05, (now - last) / 1000);
+    const dt = Math.min(0.25, (now - last) / 1000); // slow machines keep real time instead of playing in slow motion
     last = now;
-    if (game.state === 'idle') {
-      stage.menuShot(stage.time);
+    if (game.state !== 'idle') stage.showcase = null;
+    else {
       stage.tau += dt;
+      if (stage.showcase) stage.showcaseShot(dt, stage.showcase === 'side');
+      else stage.menuShot(stage.time);
     }
     game.update(dt);
-    stage.render(dt, game.state === 'idle' ? 1.5 : game.state === 'roll' ? 6 : 5);
+    stage.render(dt, stage.showcase ? 7 : game.state === 'idle' ? 1.5 : game.state === 'roll' ? 6 : 5);
     requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);

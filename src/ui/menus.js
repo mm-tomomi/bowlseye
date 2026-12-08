@@ -12,13 +12,13 @@ const KEYS = `<div class="keys">
   <span><kbd>W A S D</kbd>MOVE</span><span><kbd>RIGHT DRAG</kbd>AIM</span><span><kbd>WHEEL</kbd>SPIN</span>
   <span><kbd>LEFT DRAG</kbd>POWER</span><span><kbd>SPACE</kbd>THROW</span></div>`;
 
-function h(html) {
+export function h(html) {
   const t = document.createElement('template');
   t.innerHTML = html.trim();
   return t.content.firstElementChild;
 }
 
-function mount(el, veil = true) {
+export function mount(el, veil = true) {
   screen.replaceChildren(el);
   screen.classList.toggle('veil', veil);
   return el;
@@ -67,11 +67,11 @@ export function showSettings(onBack) {
   draw();
 }
 
-export function showTitle(onPlay, onOnline, onSettings) {
+export function showTitle(onPlay, onOnline, onSettings, onShop) {
   const el = mount(
     h(`<div class="col">
       <div class="logo">B<i class="eye"></i>WLSEYE</div>
-      <div class="row"><button class="btn" data-play>PLAY</button><button class="btn alt" data-online>ONLINE</button><button class="arrow gear" data-settings>⚙</button></div>
+      <div class="row"><button class="btn" data-play>PLAY</button><button class="btn alt" data-online>ONLINE</button><button class="btn shopb" data-shop>SHOP</button><button class="arrow gear" data-settings>⚙</button></div>
       ${KEYS}
     </div>`),
     false,
@@ -79,6 +79,7 @@ export function showTitle(onPlay, onOnline, onSettings) {
   el.querySelector('[data-play]').onclick = onPlay;
   el.querySelector('[data-online]').onclick = onOnline;
   el.querySelector('[data-settings]').onclick = onSettings;
+  el.querySelector('[data-shop]').onclick = onShop;
 }
 
 // A fresh setup, remembering the last mode and options used on this browser.
@@ -291,13 +292,14 @@ export function showSetup({ s, role = 'local', code, me, onChange, onCourse, onS
 }
 
 // buttons: [[label, handler, primary?], ...]
-export function showOver(g, buttons) {
+export function showOver(g, buttons, coins = 0) {
   const names = g.winners.map((i) => g.players[i].name);
   const head = names.length === 1 ? `${names[0]} WINS` : names.length === g.players.length ? 'DRAW' : names.join(' & ');
   const el = mount(
     h(`<div class="col">
       <div class="big"></div>
       <div class="final">${g.players.map((_, i) => chipHTML(g, i, g.winners.includes(i))).join('')}</div>
+      ${coins > 0 ? `<div class="purse">+${coins}</div>` : ''}
       <div class="row"></div>
     </div>`),
   );
