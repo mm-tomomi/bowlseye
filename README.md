@@ -18,6 +18,9 @@ npm run build    # static site in dist/
 - `src/ui/` – menus and HUD.
 - `src/net/session.js` – the seam where online rooms plug in.
 - `src/store.js` – browser-local profile and settings.
+- `src/balls.js`, `src/profile.js`, `src/rewards.js`, `src/core/items.js`, `src/ui/shop.js` –
+  the shop: balls and their stats, the saved account, coin rewards and trophies, crate items,
+  and the shop and designer screens.
 
 ## Hosting
 

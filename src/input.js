@@ -9,6 +9,7 @@ export class Input {
     this.aim = null;
     this.onThrow = null;
     this.drag = null;
+    this.reverse = false; // MIRROR hazard: every control runs backwards
 
     window.addEventListener('keydown', (e) => {
       if (e.target.tagName === 'INPUT') return;
@@ -29,8 +30,9 @@ export class Input {
     el.addEventListener('pointermove', (e) => {
       if (!this.enabled || !this.drag) return;
       const a = this.aim;
-      if (this.drag === 'angle') a.angle = clamp(a.angle + e.movementX * 0.00035, -AIM.maxAngle, AIM.maxAngle);
-      else a.power = clamp(a.power - e.movementY * 0.0022, 0, 1);
+      const f = this.reverse ? -1 : 1;
+      if (this.drag === 'angle') a.angle = clamp(a.angle + f * e.movementX * 0.00035, -AIM.maxAngle, AIM.maxAngle);
+      else a.power = clamp(a.power - f * e.movementY * 0.0022, 0, 1);
     });
     const end = () => (this.drag = null);
     el.addEventListener('pointerup', end);
@@ -40,7 +42,7 @@ export class Input {
       (e) => {
         e.preventDefault();
         if (!this.enabled) return;
-        this.aim.spin = clamp(Math.round((this.aim.spin - Math.sign(e.deltaY) * 0.05) * 20) / 20, -1, 1);
+        this.aim.spin = clamp(Math.round((this.aim.spin - (this.reverse ? -1 : 1) * Math.sign(e.deltaY) * 0.05) * 20) / 20, -1, 1);
       },
       { passive: false },
     );
@@ -50,7 +52,7 @@ export class Input {
     if (!this.enabled) return;
     const a = this.aim;
     const k = this.keys;
-    const s = 0.55 * dt;
+    const s = 0.55 * dt * (this.reverse ? -1 : 1);
     const lim = LANE.width / 2 - DEFAULT_BALL.radius;
     if (k.has('KeyA')) a.x -= s;
     if (k.has('KeyD')) a.x += s;

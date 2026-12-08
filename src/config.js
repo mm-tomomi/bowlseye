@@ -39,7 +39,7 @@ BOARD.z = RAMP.endZ - BOARD.gap;
 
 export const PIT_FLOOR_Y = -0.35;
 
-// Every ball is described by the same stat block so shop balls can slot in later.
+// Every ball is described by the same stat block; the shop balls are in balls.js.
 export const DEFAULT_BALL = {
   id: 'house',
   radius: 0.1085,
@@ -47,6 +47,7 @@ export const DEFAULT_BALL = {
   maxSpeed: 14,
   hook: 3.2, // side slip (m/s) at full spin
   rev: 0.55, // fraction of full forward roll at release
+  grip: 1, // lane friction multiplier
 };
 
 export const AIM = {
